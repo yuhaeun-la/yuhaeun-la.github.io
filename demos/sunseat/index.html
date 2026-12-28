@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sun seat</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;background:#0b0a0a;overflow:hidden}
+#stage{position:relative;width:100%;height:100vh;overflow:hidden;touch-action:none;cursor:ew-resize;user-select:none;-webkit-user-select:none;outline:0;font:400 15px/1 Geist,system-ui,sans-serif;color:#f6eee2;font-variant-numeric:tabular-nums}
+#stage:focus-visible{outline:2px solid #f6eee2;outline-offset:-2px}
+canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
+#pill{position:absolute;transform:translate(-50%,-100%);padding:5px 9px;border-radius:999px;background:#f8f1e6;color:#17130f;font-weight:500;letter-spacing:.01em;pointer-events:none;box-shadow:0 1px 2px #0006,0 6px 16px #0005;white-space:nowrap}
+#info{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:min(calc(100% - 36px),720px);pointer-events:none;text-shadow:0 1px 3px #000d}
+#line{display:flex;justify-content:space-between;gap:12px;font-size:13px;margin-bottom:5px;color:#f6eee2c4;white-space:nowrap}
+#stn.at{color:#f6eee2}
+#bar{height:30px;display:flex;align-items:center;gap:14px}
+#bar span{white-space:nowrap;flex:none}
+#now{font-weight:500}
+#sum{color:#f6eee2c4}
+#route{flex:1;min-width:0;height:30px}
+#tune{position:fixed;right:8px;top:8px;width:230px;background:#121212;color:#ddd;font:11px ui-monospace,monospace;padding:8px;z-index:9;box-sizing:border-box;cursor:default}
+#tune h4{margin:8px 0 3px;font:600 11px ui-monospace,monospace;color:#9f9}
+#tune label{display:grid;grid-template-columns:1fr 40px;gap:2px 6px;align-items:center;margin:2px 0}
+#tune label span{grid-column:1/3}
+#tune input[type=range]{width:100%}
+#tune output{text-align:right;font-variant-numeric:tabular-nums;color:#bbb}
+#tune button{font:inherit;margin:6px 6px 0 0;padding:4px 8px;border-radius:5px;border:1px solid #666;background:#222;color:#eee;cursor:pointer}
+#tune textarea{width:100%;height:44px;margin-top:6px;background:#000;color:#9f9;border:0;font:11px ui-monospace,monospace;box-sizing:border-box}
+#err{position:fixed;left:0;bottom:0;color:#fff;background:#900;font:12px monospace;white-space:pre-wrap;padding:4px;display:none;z-index:10}
+/* 조정판을 켜면 무대는 서랍과 같은 높이(460px)로 두고, 조정판은 그 아래에 펼친다. 무대를 가리지 않는다 */
+html.tune,html.tune body{height:auto;overflow:auto}
+html.tune #stage{height:460px}
+html.tune #tune{position:static;width:auto;padding:10px 14px 16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:2px 18px;align-items:start}
+html.tune #tune h4{grid-column:1/-1}
+html.tune #tune .row{grid-column:1/-1}
+html.tune #tune textarea{grid-column:1/-1}
+</style>
+</head>
+<body>
+<div id="stage" tabindex="0" aria-label="Train carriage from Gangneung to Busan. Drag sideways to move through the journey, tap a seat to pick it."><canvas id="c"></canvas><div id="pill"></div>
+<div id="info"><div id="line"><span>Gangneung → Busan</span><span id="stn"></span></div>
+<div id="bar"><span id="now"></span><canvas id="route"></canvas><span id="sum"></span></div></div></div>
+<pre id="err"></pre>
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform vec2 R;
+uniform vec3 uS,uSunC,uSkyC,uSel;uniform float uSunI,uLampK,uScroll,uLow,uDay,uTun,uSea,uDawn;
+uniform float uTilt,uYaw,uZm,uCz,uRecl,uHue,uSat,uVal,uCover,uWeave,uSheen,uFloor,uSun,uFill,uLamp,uBounce,uHaze,uSoft,uVig,uExp,uNoise;
+out vec4 o;
+/* 단위 cm. x = 열차 진행 방향, y = 앞쪽(+, 잘라 낸 벽)과 뒤쪽(-, 창이 보이는 벽), z = 위.
+   좌석 간격 98, 벽까지 124, 창은 높이 80~152 에 폭 80, 모서리 둥글기 10 */
+const float PT=98.,WY=124.,SILL=80.,WTOP=152.,PIL=9.,WR=10.,WALLTOP=178.;
+float h1(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*45758.5453);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
+vec3 hsv(float h,float s,float v){vec3 k=clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);return v*mix(vec3(1.),k,s);}
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
+float rb(vec3 p,vec3 b,float r){vec3 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.)-r;}
+
+/* 좌석 하나. p = 좌석 기준 좌표(+x 가 앞). m: 1 천, 2 머리받이 덮개, 3 검은 부품 */
+float seat(vec3 p,out int m,float legs){
+ float gy=smoothstep(1.,0.,abs(mod(p.y+2.75,5.5)-2.75))*step(abs(p.y),16.5);      /* 세로로 누빈 골 여섯 줄 */
+ float d=rb(p-vec3(10.,0.,39.),vec3(23.,22.,7.),6.)+.4*gy*smoothstep(-8.,-2.,p.x)*smoothstep(31.,25.,p.x);m=1;   /* 방석 */
+ if(legs>.5){float b=rb(p-vec3(6.,0.,17.),vec3(13.,15.,17.),3.);if(b<d){d=b;m=3;}}   /* 다리 */
+ vec3 q=p-vec3(-13.,0.,44.);float c=cos(uRecl),s=sin(uRecl);
+ q=vec3(c*q.x+s*q.z,q.y,-s*q.x+c*q.z);                                          /* 등받이를 뒤로 젖힌다 */
+ float k=rb(q-vec3(0.,0.,35.),vec3(5.5,22.-2.5*smoothstep(28.,70.,q.z),37.),5.)+.4*gy*smoothstep(6.,12.,q.z)*smoothstep(49.,43.,q.z);
+ k=smin(k,rb(q-vec3(3.5,0.,60.),vec3(4.5,15.5,9.),4.),3.);                      /* 머리받이 */
+ if(k<d){d=k;m=q.z>50.?2:1;}
+ float a=rb(vec3(p.x-8.,abs(p.y)-24.5,p.z-61.),vec3(17.,2.2,2.5),2.);if(a<d){d=a;m=3;}   /* 팔걸이 */
+ return d;}
+/* 객차 안. wall 이 1 이면 뒤쪽 벽도 넣는다. m: 0 바닥, 4 벽 */
+float map(vec3 p,out int m,float wall){
+ m=0;float d=p.z;
+ if(wall>.5){float w=p.y+WY;if(w<d){d=w;m=4;}}
+ if(p.z>124.)return min(d,p.z-119.);
+ float ay=abs(p.y),cy=ay<74.?51.:97.,i=floor(p.x/PT+.5);
+ vec3 l=vec3(p.x-i*PT,ay-cy,p.z);int mm,m2;
+ float ds=seat(l,mm,1.);
+ float d2=seat(vec3(l.x-(l.x>0.?PT:-PT),l.y,l.z),m2,1.);if(d2<ds){ds=d2;mm=m2;}
+ d2=seat(vec3(l.x,ay-(cy<74.?97.:51.),l.z),m2,1.);if(d2<ds){ds=d2;mm=m2;}
+ if(ds<d){d=ds;m=mm;}
+ return d;}
+/* 창 하나의 모양(모서리가 둥근 네모). 0 보다 작으면 유리 */
+float dwin(float x,float z){vec2 q=abs(vec2(mod(x+PT*.5,PT)-PT*.5,z-.5*(SILL+WTOP)))-vec2(PT*.5-PIL,.5*(WTOP-SILL))+WR;return length(max(q,0.))+min(max(q.x,q.y),0.)-WR;}
+/* 점 P 에서 해 쪽으로 간 빛줄기가 창을 지나는가. 창에서 멀수록 가장자리가 번진다 */
+float win(vec3 P){float dy=uS.y;if(abs(dy)<1e-3)return 0.;
+ float t=((dy>0.?WY:-WY)-P.y)/dy;if(t<0.)return 0.;vec3 q=P+uS*t;float pen=1.+t*.02;
+ return smoothstep(pen,-pen,dwin(q.x,q.z));}
+float shd(vec3 P){float res=1.,t=1.5+3.*fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));int m;
+ for(int i=0;i<32;i++){vec3 q=P+uS*t;if(abs(q.y)>WY||q.z>124.)break;float h=map(q,m,0.);res=min(res,h/(t*uSoft+.6));if(res<.02)break;t+=clamp(h*.8,1.2,13.);}
+ return clamp(res,0.,1.);}
+/* 천의 결. 면이 향한 쪽에 맞춰 평면을 고른다 */
+float wv(vec3 p,vec3 n){vec3 a=abs(n);vec2 q=a.z>a.x&&a.z>a.y?p.xy:(a.x>a.y?p.yz:p.xz);
+ return .5*vn(q*1.7)+.3*vn(q*vec2(.5,3.6))+.2*vn(q*4.3);}
+/* 창밖. x 는 열차 방향 위치, z 는 높이. 보이는 창은 진행 방향의 왼쪽(동쪽)이라 해안을 달릴 때는 바다가 보인다 */
+vec3 outside(float x,float z){
+ float hz=(z-100.)/50.,side=max(-uS.y,0.);
+ vec3 hor=mix(vec3(.80,.88,1.),uSunC*vec3(1.25,.95,.7),uLow)*uDay,zen=uSkyC*1.25;
+ vec3 glowC=uSunC*max(uSunI*(.25+.75*uLow*uLow),uDawn*.55)*side*1.5;
+ vec3 sky=mix(hor,zen,smoothstep(-.25,1.1,hz));
+ sky+=glowC*exp(-pow(hz-.05-uS.z*3.,2.)*4.);                                          /* 해가 이쪽 창에 있을 때의 빛무리 */
+ sky*=.86+.28*vn(vec2((x+uScroll*.03)*.004,z*.07));
+ float m1=mix(.06,-.2,uSea)+.36*vn(vec2((x+uScroll*.05)*.0035,3.))*(1.-.8*uSea)+.1*vn(vec2((x+uScroll*.05)*.013,7.))*(1.-uSea);
+ vec3 col=mix(sky,sky*vec3(.34,.40,.52)+hor*.05,smoothstep(m1+.02,m1-.02,hz));        /* 먼 산 */
+ if(uSea>0.){                                                                         /* 바다: 수평선 아래 */
+  vec3 skyH=hor+glowC*exp(-pow(-.05-uS.z*3.,2.)*4.);
+  float wv2=vn(vec2((x+uScroll*.12)*.02,hz*34.)),sp=pow(vn(vec2((x+uScroll*.2)*.11,hz*52.)),5.);
+  vec3 sea=mix(uSkyC*vec3(.14,.27,.38),skyH*vec3(.46,.60,.72),smoothstep(-.95,0.,hz))*(.84+.32*wv2);
+  sea+=glowC*(.10+2.2*sp)*smoothstep(-1.1,-.02,hz);                                   /* 윤슬 */
+  col=mix(col,sea,uSea*smoothstep(.012,-.012,hz));}
+ float m2=-.46+.26*vn(vec2((x+uScroll*.35)*.011,11.))*(1.-.55*uSea)+.12*vn(vec2((x+uScroll*.35)*.05,5.));
+ col=mix(col,uSkyC*vec3(.10,.13,.10)+hor*.025,smoothstep(m2+.03,m2-.03,hz));          /* 가까운 숲과 바위 */
+ col+=uTun*vec3(1.,.72,.42)*.8*smoothstep(.92,1.,sin((x+uScroll)*.012))*smoothstep(.22,0.,abs(hz-.55)); /* 터널 등 */
+ return col;}
+
+void main(){
+ vec2 uv=(gl_FragCoord.xy-.5*R)/R.y;float sc=300./uZm;
+ float ct=cos(uTilt),st=sin(uTilt);
+ /* 보는 방향 d 는 기울지만 화면의 가로는 열차 방향, 세로는 위 방향 그대로 둔다. 기둥과 등받이가 쓰러져 보이지 않는다 */
+ vec3 d=vec3(-st*sin(uYaw),-st*cos(uYaw),-ct);
+ vec3 ro=vec3(uv.x*sc,0.,uCz+uv.y*sc/st)-d*700.;
+ float t0=max(max((ro.z-(WALLTOP+2.))/max(-d.z,1e-3),(WY+7.-ro.y)/d.y),0.);
+ vec3 bg=vec3(.006,.0055,.005),col=bg,p=ro+d*t0;
+ if(p.z>0.){
+  float t=t0,h=1.,gs=1e3;int m=0,ms;
+  for(int i=0;i<110;i++){p=ro+d*t;h=map(p,m,1.);
+   if(uSel.z>.5&&abs(p.x-uSel.x)<75.&&abs(p.y-uSel.y)<40.)gs=min(gs,seat(vec3(p.xy-uSel.xy,p.z),ms,0.));
+   if(h<.2||t>3000.)break;t+=h*.92;}
+  p=ro+d*t;
+  vec2 e=vec2(.35,0.);int mx;
+  vec3 n=normalize(vec3(map(p+e.xyy,mx,1.)-map(p-e.xyy,mx,1.),map(p+e.yxy,mx,1.)-map(p-e.yxy,mx,1.),map(p+e.yyx,mx,1.)-map(p-e.yyx,mx,1.)));
+  vec3 sunL=uSunC*uSunI*uSun/(uS.z+.22);
+  vec3 lampC=vec3(1.,.76,.5)*uLamp*uLampK;
+  vec3 bounce=uSunC*uSunI*uBounce*.05;
+  if(m==4){
+   if(p.z>WALLTOP)col=bg;
+   else{
+    float dw=dwin(p.x,p.z);
+    if(dw<0.){
+     col=outside(p.x,p.z)*uFill*1.4+lampC*.012;
+     col*=.75+.25*smoothstep(0.,-7.,dw);                         /* 유리 가장자리 그늘 */
+    }else{
+     float lit=uSunI>0.&&uS.y>0.?win(p+n)*shd(p+n):0.;
+     vec3 a=vec3(.60,.57,.52);
+     a=mix(a,vec3(.035,.035,.04),smoothstep(3.2,2.2,dw));         /* 창 고무 테 */
+     a*=1.-.22*smoothstep(1.4,.4,abs(dw-7.));                     /* 창틀 선 */
+     a*=p.z<SILL-13.?.8:1.;a*=1.-.3*smoothstep(1.,.2,abs(p.z-(SILL-13.)));  /* 아래 판 */
+     a*=.94+.12*vn(p.xz*.6);
+     float ao=.55+.45*smoothstep(0.,60.,p.z);
+     col=a*(sunL*lit*max(dot(n,uS),0.)+(uSkyC*uFill*.42+lampC*.55+bounce)*ao);
+    }
+   }
+  }else if(m==0&&p.y>WY){                                         /* 잘라 낸 앞쪽 벽의 단면 */
+   col=vec3(.42,.40,.37)*(uSkyC*uFill*.5+lampC*.4);
+  }else{
+   vec3 P=p+n*.8;int ma;
+   float lit=uSunI>0.&&dot(n,uS)>0.?win(P)*shd(P):0.;
+   float ao=clamp(.12+.88*map(p+n*7.,ma,0.)/7.,0.,1.)*clamp(.3+.7*map(p+n*22.,ma,0.)/22.,0.,1.);
+   vec3 nb=n;float w0=0.;
+   if(m==1||m==2){w0=wv(p,n);vec3 g=vec3(wv(p+e.xyy,n),wv(p+e.yxy,n),wv(p+e.yyx,n))-w0;g-=n*dot(g,n);nb=normalize(n-g*uWeave*(m==2?.6:1.3));}
+   float nl=max(dot(nb,uS),0.);
+   float lampPos=(.55+.45*cos(6.2832*p.x/PT))*exp(-p.y*p.y/16000.);
+   vec3 amb=(uSkyC*uFill*(.3+.45*nb.z+.35*abs(nb.y))+lampC*lampPos*(.3+.6*nb.z)+bounce*(1.-.6*nb.z))*ao;
+   vec3 a;float sheen=0.;
+   if(m==0){float sp=vn(p.xy*.35)*.5+vn(p.xy*1.6)*.5;a=vec3(.105,.092,.082)*uFloor*(.8+.4*sp);
+    a=mix(a,a*vec3(.72,.8,1.05),smoothstep(30.,27.,abs(p.y)));    /* 통로 깔개 */
+    a*=1.-.3*smoothstep(1.3,.3,abs(abs(p.y)-28.5));}
+   else if(m==1){a=pow(hsv(uHue,uSat,uVal),vec3(2.2))*(.78+.44*w0);sheen=1.;}
+   else if(m==2){a=mix(pow(hsv(uHue,uSat,uVal),vec3(2.2)),vec3(.62,.60,.56),uCover)*(.88+.24*w0);sheen=.35;}
+   else a=vec3(.02,.02,.022);
+   col=a*(sunL*lit*nl+amb);
+   col+=sheen*uSheen*a*(sunL*lit*.9+amb*1.2)*pow(1.-abs(dot(nb,-d)),2.5);        /* 천의 결광: 비스듬한 면이 밝다 */
+   if(m==3)col+=(sunL*lit+amb)*.035*pow(max(dot(reflect(d,n),uS),0.),24.);
+  }
+  /* 공기에 뜬 빛줄기: 눈에서 닿은 곳까지 가는 길 위에서, 창으로 든 빛이 지나는 만큼 밝아진다 */
+  if(uSunI>0.&&uHaze>0.){float j=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))),hz=0.,L=t-t0;
+   for(int i=0;i<12;i++){vec3 q=ro+d*(t0+L*(float(i)+j)/12.);if(abs(q.y)<WY&&q.z<WALLTOP)hz+=win(q);}
+   col+=uSunC*uSunI*uHaze*(.25+.75*uLow)*hz*L/12.*.0007*(.6+1.6*pow(max(dot(d,uS),0.),2.));}
+  /* 고른 좌석의 테두리 */
+  float ow=2.4*sc/460.;
+  if(uSel.z>.5&&gs>.25){float al=smoothstep(ow,ow*.45,gs)*.95;
+   /* 다른 좌석에 가려진 부분: 닿은 곳에서 더 나아가며 고른 좌석까지의 거리만 잰다. 테두리를 옅게 잇는다 */
+   vec3 cc=vec3(uSel.x-4.,uSel.y,58.)-ro;
+   if(gs>ow&&length(cc-d*dot(cc,d))<80.){float gh=1e3,tt=t;
+    for(int i=0;i<22;i++){vec3 q=ro+d*tt;if(q.z<-2.||q.y<-WY-2.)break;float ds=seat(vec3(q.xy-uSel.xy,q.z),ms,0.);gh=min(gh,ds);if(ds<.2)break;tt+=max(ds*.95,.6);}
+    if(gh>.25)al=smoothstep(ow,ow*.45,gh)*.5;}
+   col=mix(col,vec3(1.,.95,.86)*1.6,al);}
+ }
+ float vg=1.-uVig*smoothstep(.45,1.3,length((gl_FragCoord.xy-.5*R)/(.5*R)*vec2(.9,1.)));
+ col*=vg*uExp;col=aces(col);col=pow(col,vec3(1./2.2));
+ col+=(h1(gl_FragCoord.xy)-.5)*uNoise;
+ o=vec4(col,1.);
+}
+</script>
+<script>
+/* 값 하나 = 셰이더 uniform 하나. ?tune 이 있으면 슬라이더로 움직인다. 각도는 도(°)로 적고 넘길 때 라디안으로 바꾼다 */
+const PR=[
+ ['보는 각도',null],
+ ['uTilt','옆에서 보는 정도 (작을수록 위에서)',35,80,48,1],['uYaw','앞에서 보는 정도',-45,45,16,1],['uZm','객차 크기',.5,2.2,.86,.01],['uCz','화면 높낮이',20,160,80,1],
+ ['좌석',null],
+ ['uRecl','등받이 젖힘',4,35,12,1],['uHue','천 색조',0,1,.45,.005],['uSat','천 채도',0,1,.6,.01],['uVal','천 밝기',.1,.9,.36,.01],['uCover','머리받이 덮개',0,1,.9,.01],
+ ['uWeave','천 결',0,2.5,1,.05],['uSheen','천 결광',0,2,.6,.05],['uFloor','바닥 밝기',.3,4,2,.05],
+ ['빛',null],
+ ['uSun','햇빛 세기',.5,8,2.4,.05],['uWarm','햇빛 따뜻함',0,1.5,1,.01],['uFill','하늘빛',0,1.5,.7,.01],['uLamp','실내등',0,2,.8,.01],['uBounce','되비침',0,3,1,.05],
+ ['uHaze','공기 빛줄기',0,3,.45,.05],['uSoft','그림자 번짐',0,.4,.1,.005],
+ ['그 밖',null],
+ ['uVig','가장자리 어둡게',0,1,.35,.01],['uExp','노출',.4,2.5,1.2,.01],['uNoise','입자',0,.06,.014,.002]];
+const DEG={uTilt:1,uYaw:1,uRecl:1};
+const V={};PR.forEach(r=>{if(r[1]!==null)V[r[0]]=r[4]});
+const Q=new URLSearchParams(location.search),tune=Q.has('tune');if(tune)document.documentElement.classList.add('tune');
+(Q.get('tune')||'').split(';').forEach(s=>{const[k,v]=s.split('=');if(k in V&&isFinite(+v))V[k]=+v});
+const $=id=>document.getElementById(id),stage=$('stage'),c=$('c'),pill=$('pill'),nowEl=$('now'),sumEl=$('sum'),route=$('route'),stnEl=$('stn'),err=$('err');
+const gl=c.getContext('webgl2',{antialias:false}),fail=m=>{err.style.display='block';err.textContent=m};
+const clamp=(v,a,b)=>v<a?a:v>b?b:v,mix=(a,b,t)=>a+(b-a)*t,sm=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+let prog,loc={};
+const UN=['R','uS','uSunC','uSkyC','uSel','uSunI','uLampK','uScroll','uLow','uDay','uTun','uSea','uDawn'];
+if(!gl)fail('WebGL2 unavailable');else{
+ const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))fail(gl.getShaderInfoLog(o));return o};
+ prog=gl.createProgram();
+ gl.attachShader(prog,sh(gl.VERTEX_SHADER,'#version 300 es\nin vec2 a;void main(){gl_Position=vec4(a,0,1);}'));
+ gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,$('fs').textContent));
+ gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))fail(gl.getProgramInfoLog(prog)||'link failed');
+ gl.useProgram(prog);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ const a=gl.getAttribLocation(prog,'a');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+ UN.concat(Object.keys(V)).forEach(k=>loc[k]=gl.getUniformLocation(prog,k));
+}
+
+/* ---------- 여정: 1월 1일 07:20 에 강릉을 떠나 234분 뒤 부산(부전)에 닿는다. 걸리는 시간과 서는 역은 이 구간을 달리는 고속 열차를 따랐고,
+   역 사이 시간은 시간표가 아니라 거리로 어림한 값이다. 열차는 남쪽으로 가므로 왼쪽 창이 바다(동쪽)다 ---------- */
+const DUR=234,T0=7*60+20,RAD=Math.PI/180,PT=98,WY=124,SILL=80,WTOP=152,PIL=9,WR=10;
+const STN=[['Gangneung',0],['Jeongdongjin',15],['Mukho',36],['Donghae',42],['Samcheok',56],['Uljin',98],['Yeongdeok',132],['Pohang',156],['Gyeongju',178],['Taehwagang',200],['Busan',234]];
+/* 역에서 다음 역으로 가는 방향(북쪽에서 시계 방향, 도). 역의 위도와 경도로 구했다 */
+const BRG=[124,155,174,150,157,182,184,211,146,213];
+/* [분, 왼쪽 창에 바다가 보이는 정도] */
+const SEA=[[0,0],[8,0],[11,1],[52,1],[58,0],[70,0],[74,1],[92,1],[97,0],[104,1],[150,1],[156,0],[212,0],[216,1],[226,1],[230,0],[234,0]];
+const TUNS=[[62,66],[84,87],[118,121],[166,169]];
+function heading(t){t=clamp(t,0,DUR);let h=BRG[0];for(let i=1;i<BRG.length;i++)h+=(BRG[i]-BRG[i-1])*sm(STN[i][1]-3,STN[i][1]+3,t);
+ return h+7*Math.sin(t*.55)+5*Math.sin(t*.23+1.3)}
+function seaAt(t){t=clamp(t,0,DUR);for(let i=1;i<SEA.length;i++)if(t<=SEA[i][0]){const[a,va]=SEA[i-1],[b,vb]=SEA[i];return mix(va,vb,sm(a,b,t))}return 0}
+const tunnel=t=>{let m=0;for(const[a,b]of TUNS)m=Math.max(m,sm(a-.5,a+.3,t)*(1-sm(b-.3,b+.5,t)));return m};
+/* 해의 높이와 방위: 그날 그 시각 그 자리의 값. 적위 -23.0도, 균시차 -3.4분 */
+const DEC=-23*RAD;
+function sunGeo(t){const f=clamp(t,0,DUR)/DUR,phi=mix(37.76,35.16,f)*RAD,lon=mix(128.9,129.06,f),H=(T0+t+4*(lon-135)-3.4-720)/4*RAD;
+ return{el:Math.asin(Math.sin(phi)*Math.sin(DEC)+Math.cos(phi)*Math.cos(DEC)*Math.cos(H))/RAD,az:Math.atan2(Math.sin(H),Math.cos(H)*Math.sin(phi)-Math.tan(DEC)*Math.cos(phi))/RAD+180}}
+/* 열차 앞쪽에서 잰 해의 방향(도). 양수는 오른쪽(산 쪽, 잘라 낸 벽), 음수는 왼쪽(바다 쪽, 창이 보이는 벽) */
+const relAz=t=>sunGeo(t).az-heading(t);
+function sunAt(t){const el=sunGeo(t).el,a=relAz(t)*RAD,e=Math.max(el,.6)*RAD,ce=Math.cos(e);
+ const day=sm(-1.2,1.6,el),tu=tunnel(t),w=V.uWarm,k1=sm(0,7,el),k2=sm(8,38,el);
+ const lo=[1,mix(.5,.36,w),mix(.4,.2,w)],mid=[1,mix(.78,.6,w),mix(.6,.3,w)],hi=[1,mix(.95,.88,w),mix(.9,.7,w)];
+ const col=[0,1,2].map(i=>mix(mix(lo[i],mid[i],k1),hi[i],k2)),dv=(.16+.84*sm(-7,2.5,el))*(1-tu);
+ const sky=[mix(.2,.5,k2),mix(.24,.66,k2),mix(.46,1,k2)].map(v=>v*dv);
+ return{S:[ce*Math.cos(a),ce*Math.sin(a),Math.sin(e)],I:day*(1-tu),col,sky,lamp:.25+.75*Math.max(tu,1-sm(2,14,el)),low:1-k2,dv,tu,
+  sea:seaAt(t),dawn:sm(-9,-2,el)*(1-sm(-.5,4,el))*(1-tu)}}
+
+/* ---------- 좌석 모양: 셰이더의 seat, map, dwin 과 같은 식(누빈 골과 머리받이의 잔 굴곡은 뺀다). 누르기 판정과 해 드는 시간 세기에 쓴다 ---------- */
+const rb=(x,y,z,bx,by,bz,r)=>{const qx=Math.abs(x)-bx+r,qy=Math.abs(y)-by+r,qz=Math.abs(z)-bz+r;return Math.hypot(Math.max(qx,0),Math.max(qy,0),Math.max(qz,0))+Math.min(Math.max(qx,qy,qz),0)-r};
+function seatJ(x,y,z){const r=V.uRecl*RAD,co=Math.cos(r),si=Math.sin(r);
+ let d=Math.min(rb(x-10,y,z-39,23,22,7,6),rb(x-6,y,z-17,13,15,17,3));
+ const x0=x+13,z0=z-44,qx=co*x0+si*z0,qz=-si*x0+co*z0;
+ d=Math.min(d,rb(qx,y,qz-35,5.5,22-2.5*sm(28,70,qz),37,5));
+ return Math.min(d,rb(x-8,Math.abs(y)-24.5,z-61,17,2.2,2.5,2))}
+function mapJ(x,y,z){if(z>124)return Math.min(z,z-119);const ay=Math.abs(y),cy=ay<74?51:97,lx=x-Math.round(x/PT)*PT;
+ return Math.min(z,seatJ(lx,ay-cy,z),seatJ(lx-(lx>0?PT:-PT),ay-cy,z),seatJ(lx,ay-(cy<74?97:51),z))}
+function dwinJ(x,z){const qx=Math.abs(((x+PT/2)%PT+PT)%PT-PT/2)-(PT/2-PIL)+WR,qz=Math.abs(z-(SILL+WTOP)/2)-(WTOP-SILL)/2+WR;return Math.hypot(Math.max(qx,0),Math.max(qz,0))+Math.min(Math.max(qx,qz),0)-WR}
+function litJ(P,S){if(Math.abs(S[1])<1e-3)return false;const tw=((S[1]>0?WY:-WY)-P[1])/S[1];if(tw<0||dwinJ(P[0]+S[0]*tw,P[2]+S[2]*tw)>0)return false;
+ for(let t=2,i=0;i<60&&t<tw;i++){const x=P[0]+S[0]*t,y=P[1]+S[1]*t,z=P[2]+S[2]*t;if(z>124)break;const h=mapJ(x,y,z);if(h<.3)return false;t+=clamp(h,1,16)}return true}
+/* 고른 좌석에 앉은 사람 가슴 높이에 해가 드는 분 */
+let sel={i:0,cy:-97},sunny=new Uint8Array(DUR+1);const SIDE={'-97':'Sea window','-51':'Sea aisle','51':'Hill aisle','97':'Hill window'};
+function scan(){let n=0;const P=[sel.i*PT-8,sel.cy,92];for(let t=0;t<=DUR;t++){const s=sunAt(t);sunny[t]=s.I>.5&&litJ(P,s.S)?1:0;n+=sunny[t]}
+ sumEl.textContent=n+' min of sun';pill.textContent=(sel.i+8)+'ABCD'[[-97,-51,51,97].indexOf(sel.cy)]+' · '+SIDE[sel.cy];dirty=true}
+/* 선로를 위에서 본 모양: 굽은 만큼 옆으로 밀린다 */
+const lat=new Float32Array(DUR+1);{let y=0,mn=0,mx=0;const hd=heading;const h0=(()=>{let s=0;for(let t=0;t<=DUR;t++)s+=hd(t);return s/(DUR+1)})();
+ for(let t=0;t<=DUR;t++){y+=Math.sin((hd(t)-h0)*RAD);lat[t]=y;mn=Math.min(mn,y);mx=Math.max(mx,y)}for(let t=0;t<=DUR;t++)lat[t]=((lat[t]-mn)/(mx-mn||1)-.5)*2}
+
+/* ---------- 보는 방식: 셰이더의 ro, d 와 같은 식 ---------- */
+function cam(){const ti=V.uTilt*RAD,ya=V.uYaw*RAD,st=Math.sin(ti),ct=Math.cos(ti);return{st,ct,sy:Math.sin(ya),cy:Math.cos(ya),sc:300/V.uZm,d:[-st*Math.sin(ya),-st*Math.cos(ya),-ct]}}
+function proj(x,y,z){const k=cam(),u=x-y*k.sy/k.cy,v=(z-V.uCz)-y*k.ct/(k.st*k.cy);return[W/2+u/k.sc*H,H/2-v*k.st/k.sc*H]}
+function pick(px,py){const k=cam(),ux=(px-W/2)/H,uy=-(py-H/2)/H,ro=[ux*k.sc-k.d[0]*700,-k.d[1]*700,V.uCz+uy*k.sc/k.st-k.d[2]*700];
+ let t=Math.max((ro[2]-180)/Math.max(-k.d[2],1e-3),(WY+7-ro[1])/k.d[1],0),x,y,z,h=1;
+ for(let i=0;i<160;i++){x=ro[0]+k.d[0]*t;y=ro[1]+k.d[1]*t;z=ro[2]+k.d[2]*t;if(y<-WY||z<0)return null;h=mapJ(x,y,z);if(h<.3)break;t+=h*.92}
+ if(h>=.3||z<1)return null;
+ let best=null,bd=2;const i0=Math.round(x/PT);
+ for(const i of[i0-1,i0,i0+1])for(const cy of[-97,-51,51,97]){const dd=seatJ(x-i*PT,y-cy,z);if(dd<bd){bd=dd;best={i,cy}}}
+ return best}
+
+let W=0,H=0,dpr=1,scale=1,T=19,tT=19,vel=0,dirty=true,raf=0,last=0,paused=false,drag=null,hold=false,lastInput=-1e9,autoDir=1,clock=0,frames=0,slow=0;
+const RM=matchMedia('(prefers-reduced-motion: reduce)'),touch=()=>{lastInput=performance.now()};
+function layout(){W=stage.clientWidth||innerWidth;H=stage.clientHeight||innerHeight;dpr=Math.min(2,devicePixelRatio||1);
+ c.width=Math.max(2,Math.round(W*dpr*scale));c.height=Math.max(2,Math.round(H*dpr*scale));
+ const r=route.getBoundingClientRect();route.width=Math.round(r.width*dpr);route.height=Math.round(r.height*dpr);dirty=true}
+const css=c3=>'rgb('+c3.map(v=>Math.round(255*Math.pow(clamp(v,0,1),1/2.2))).join(',')+')';
+function drawRoute(s){const g=route.getContext('2d'),w=route.width,h=route.height,pad=7*dpr,mid=h/2,amp=h*.2;
+ g.clearRect(0,0,w,h);const X=t=>pad+t/DUR*(w-2*pad),Y=t=>mid+lat[Math.round(clamp(t,0,DUR))]*amp;
+ const step=Math.max(2,Math.ceil(DUR/((w-2*pad)/dpr/4)));
+ g.lineCap='round';g.lineWidth=1.5*dpr;
+ for(let t=0;t<=DUR;t+=step){if(tunnel(t)>.5)continue;let on=0;for(let k=t;k<t+step&&k<=DUR;k++)on|=sunny[k];const l=(on?5.5:3)*dpr;
+  g.strokeStyle=on?css(sunAt(t).col.map((v,i)=>v*[1,.86,.7][i])):'rgba(246,238,226,.3)';g.beginPath();g.moveTo(X(t),Y(t)-l);g.lineTo(X(t),Y(t)+l);g.stroke()}
+ g.strokeStyle='rgba(246,238,226,.34)';g.lineWidth=1*dpr;g.setLineDash([1*dpr,4*dpr]);
+ for(const[a,b]of TUNS){g.beginPath();g.moveTo(X(a),Y(a));g.lineTo(X(b),Y(b));g.stroke()}g.setLineDash([]);
+ g.fillStyle='rgba(246,238,226,.6)';for(const[,t]of STN){g.beginPath();g.arc(X(t),Y(t)+9.5*dpr,1.3*dpr,0,7);g.fill()}   /* 역 */
+ const x=X(T),y=mid+mix(lat[Math.floor(T)],lat[Math.min(DUR,Math.floor(T)+1)],T%1)*amp;
+ g.fillStyle='#0b0a0a';g.beginPath();g.arc(x,y,7.5*dpr,0,7);g.fill();
+ g.fillStyle=s.I>.05?css(s.col.map((v,i)=>v*[1,.9,.78][i])):'#5d5852';g.beginPath();g.arc(x,y,5*dpr,0,7);g.fill();
+ g.strokeStyle='rgba(255,250,240,.9)';g.lineWidth=1.25*dpr;g.beginPath();g.arc(x,y,5*dpr,0,7);g.stroke();
+ /* 지금 서 있는 역, 아니면 다음 역 */
+ let at=STN.find(r=>Math.abs(T-r[1])<=1.5),txt=at?at[0]:'Next · '+(STN.find(r=>r[1]>T)||STN[STN.length-1])[0];
+ if(txt!==stnEl.textContent){stnEl.textContent=txt;stnEl.className=at?'at':''}}
+let shownT=-1,shownMin=-1;
+function draw(){if(!prog)return;const s=sunAt(T);
+ gl.viewport(0,0,c.width,c.height);gl.uniform2f(loc.R,c.width,c.height);
+ gl.uniform3fv(loc.uS,s.S);gl.uniform3fv(loc.uSunC,s.col);gl.uniform3fv(loc.uSkyC,s.sky);gl.uniform1f(loc.uSunI,s.I);gl.uniform1f(loc.uLampK,s.lamp);
+ gl.uniform1f(loc.uSea,s.sea);gl.uniform1f(loc.uDawn,s.dawn);gl.uniform1f(loc.uLow,s.low);gl.uniform1f(loc.uDay,s.dv);gl.uniform1f(loc.uTun,s.tu);
+ gl.uniform1f(loc.uScroll,T*1500+clock*220);gl.uniform3f(loc.uSel,sel.i*PT,sel.cy,1);
+ for(const k in V)if(loc[k])gl.uniform1f(loc[k],DEG[k]?V[k]*RAD:V[k]);
+ gl.drawArrays(gl.TRIANGLES,0,3);frames++;
+ const m=T0+Math.round(T);if(m!==shownMin){shownMin=m;nowEl.textContent=String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0')}
+ const r=V.uRecl*RAD,[px,py]=proj(sel.i*PT-13-Math.sin(r)*74,sel.cy,44+Math.cos(r)*74+4);pill.style.left=px+'px';pill.style.top=(py-10)+'px';
+ if(T!==shownT||dirty){shownT=T;drawRoute(s)}}
+function frame(t){raf=requestAnimationFrame(frame);const raw=(t-last)/1000,dt=Math.min(.05,Math.max(0,raw));last=t;if(!RM.matches)clock+=dt;
+ const auto=!hold&&!RM.matches&&!drag&&!vel&&t-lastInput>2500;
+ /* 느린 기기에서는 그리는 화소 수를 줄인다 */
+ if(frames>20&&frames<400&&scale>.5){slow=raw>.024?slow+1:Math.max(0,slow-1);if(slow>12){slow=0;scale=Math.max(.5,scale*.75);layout()}}
+ if(auto){tT+=autoDir*2.6*dt;if(tT>=DUR){tT=DUR;autoDir=-1}else if(tT<=0){tT=0;autoDir=1}}
+ if(!drag&&vel){tT=clamp(tT+vel*dt,0,DUR);vel*=Math.exp(-dt*4.5);if(Math.abs(vel)<.3||tT<=0||tT>=DUR)vel=0}
+ if(T!==tT){T+=(tT-T)*Math.min(1,dt*16);if(Math.abs(T-tT)<.004)T=tT}
+ draw();dirty=false}
+function play(){if(paused||raf)return;last=performance.now();raf=requestAnimationFrame(frame)}
+function stop(){cancelAnimationFrame(raf);raf=0}
+
+/* ---------- 입력: 좌우로 끌면 시간이 가고, 좌석을 누르면 고른다 ---------- */
+const perPx=()=>DUR/Math.max(W*.8,420);
+stage.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;const r=stage.getBoundingClientRect();touch();
+ drag={id:e.pointerId,x0:e.clientX,y0:e.clientY,t:tT,moved:false,lx:e.clientX,lt:performance.now(),v:0,ox:r.left,oy:r.top};vel=0;
+ try{stage.setPointerCapture(e.pointerId)}catch(_){}});
+stage.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const dx=e.clientX-drag.x0;
+ if(Math.abs(dx)>5||Math.abs(e.clientY-drag.y0)>5)drag.moved=true;
+ if(drag.moved){tT=clamp(drag.t+dx*perPx(),0,DUR);const n=performance.now(),d=Math.max(1,n-drag.lt);drag.v=mix(drag.v,(e.clientX-drag.lx)/d*1000*perPx(),.5);drag.lx=e.clientX;drag.lt=n}});
+const release=e=>{if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;touch();
+ if(d.moved){if(performance.now()-d.lt<80)vel=clamp(d.v,-220,220);return}
+ if(e.type!=='pointerup')return;
+ const s=pick(e.clientX-d.ox,e.clientY-d.oy);if(s){sel=s;scan()}};
+stage.addEventListener('pointerup',release);stage.addEventListener('pointercancel',release);
+/* 키보드: 좌우는 시간, 위아래는 옆 좌석 */
+stage.addEventListener('keydown',e=>{const k=e.key,ys=[-97,-51,51,97];
+ if(k==='ArrowLeft'||k==='ArrowRight'){touch();vel=0;tT=clamp(tT+(k==='ArrowRight'?3:-3),0,DUR);e.preventDefault()}
+ else if(k==='ArrowUp'||k==='ArrowDown'){touch();sel={i:sel.i,cy:ys[clamp(ys.indexOf(sel.cy)+(k==='ArrowDown'?1:-1),0,3)]};scan();e.preventDefault()}});
+addEventListener('message',e=>{if(e.data==='lab:pause'){paused=true;stop()}else if(e.data==='lab:play'){paused=false;play()}});
+let rz=0;addEventListener('resize',()=>{cancelAnimationFrame(rz);rz=requestAnimationFrame(layout)});
+if(Q.has('t')&&isFinite(+Q.get('t'))){T=tT=clamp(+Q.get('t'),0,DUR);hold=true}
+if(Q.has('seat')){const m=/^(-?\d+)([A-D])$/.exec(Q.get('seat'));if(m)sel={i:+m[1]-8,cy:[-97,-51,51,97]['ABCD'.indexOf(m[2])]}}
+layout();scan();play();
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(layout);
+
+/* ---------- 조정판 (?tune 일 때만) ---------- */
+if(tune){const el=document.createElement('div');el.id='tune';document.body.append(el);const outs={},ins={};
+ const row=document.createElement('div');row.className='row';el.append(row);
+ const jump=(name,val)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>{hold=true;vel=0;tT=val};return b};
+ row.append(jump('강릉',0),jump('해돋이',24),jump('바다',80),jump('터널',85),jump('포항',156),jump('경주→울산',188),jump('부산',234));
+ PR.forEach(r=>{if(r[1]===null){const h=document.createElement('h4');h.textContent=r[0];el.append(h);return}
+  const[key,name,mn,mx,def,st]=r,l=document.createElement('label');l.innerHTML=`<span>${name}</span><input type="range" min="${mn}" max="${mx}" step="${st}" value="${V[key]}"><output>${V[key]}</output>`;
+  const i=l.querySelector('input');ins[key]=i;outs[key]=l.querySelector('output');i.oninput=()=>{V[key]=+i.value;outs[key].textContent=i.value;dirty=true;if(key==='uRecl'||key==='uWarm')scan();show()};el.append(l)});
+ const str=()=>PR.filter(r=>r[1]!==null&&V[r[0]]!==r[4]).map(r=>r[0]+'='+V[r[0]]).join(';');
+ const ta=document.createElement('textarea');ta.readOnly=true;const show=()=>ta.value=str()||'(처음 값 그대로)';
+ const row2=document.createElement('div');row2.className='row';
+ const b1=document.createElement('button');b1.textContent='값 복사';b1.onclick=()=>{show();navigator.clipboard?.writeText(ta.value);b1.textContent='복사됨';setTimeout(()=>b1.textContent='값 복사',900)};
+ const b2=document.createElement('button');b2.textContent='처음으로';b2.onclick=()=>{PR.forEach(r=>{if(r[1]!==null){V[r[0]]=r[4];ins[r[0]].value=r[4];outs[r[0]].textContent=r[4]}});dirty=true;scan();show()};
+ row2.append(b1,b2);el.append(row2,ta);show()}
+</script>
+</body>
+</html>
