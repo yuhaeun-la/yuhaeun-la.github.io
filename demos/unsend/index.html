@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Still wet</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@500;600&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#17181c}
+#stage{position:fixed;inset:0;touch-action:none;user-select:none;-webkit-user-select:none}
+#stage.grab{cursor:grab}
+#stage.held{cursor:grabbing}
+canvas{display:block;width:100%;height:100%}
+#send{position:absolute;margin:0;padding:0;border:0;background:transparent;color:transparent;font:600 15px Geist,sans-serif;border-radius:999px;cursor:pointer;outline:0}
+#send:focus-visible{outline:2px dashed #e9e6ff;outline-offset:3px}
+#tune{position:fixed;right:8px;top:8px;width:250px;max-height:calc(100vh - 16px);overflow:auto;background:#111c;color:#eee;font:12px/1.3 -apple-system,system-ui,sans-serif;border-radius:8px;padding:8px 10px;backdrop-filter:blur(8px);z-index:9}
+#tune h4{margin:8px 0 4px;font-size:12px;color:#9ab}
+#tune label{display:grid;grid-template-columns:86px 1fr 38px;gap:6px;align-items:center;margin:2px 0}
+#tune input[type=range]{width:100%}
+#tune output{text-align:right;font-variant-numeric:tabular-nums;color:#bbb}
+#tune button{font:inherit;margin:6px 6px 0 0;padding:4px 8px;border-radius:5px;border:1px solid #666;background:#222;color:#eee;cursor:pointer}
+#tune textarea{width:100%;height:44px;margin-top:6px;background:#000;color:#9f9;border:0;font:11px ui-monospace,monospace;box-sizing:border-box}
+#err{position:fixed;left:0;bottom:0;color:#fff;background:#900;font:12px monospace;white-space:pre-wrap;padding:4px;display:none;z-index:10}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas><button id="send" type="button">Send</button></div>
+<pre id="err"></pre>
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform vec2 R;uniform sampler2D uT;uniform float uAH;
+uniform vec4 uB[6];uniform vec4 uP[6];
+uniform vec4 uAn,uFp,uField,uBtn,uFt;
+uniform float uPud,uFw,uBp,uBon;
+uniform float uHue,uSat,uVal,uGloss,uDome,uRefr,uCaus,uNeck,uLx,uLy,uLint,uFill,uBg,uExp,uNoise;
+out vec4 o;
+
+float h1(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*45758.5453);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
+float rbox(vec2 q,vec2 b,float r){vec2 d=abs(q)-b+r;return length(max(d,0.))+min(max(d.x,d.y),0.)-r;}
+float bev(float d,float w){float t=clamp(-d/w,0.,1.);return sqrt(1.-(1.-t)*(1.-t));}
+float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
+vec3 hsv(float h,float s,float v){vec3 k=clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);return v*mix(vec3(1.),k,s);}
+float ggx(float nh,float r){float a=r*r,a2=a*a,d=nh*nh*(a2-1.)+1.;return a2/(3.14159*d*d);}
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+/* 글자판에서 한 줄을 읽는다. q 는 그 줄 가운데에서 잰 위치 */
+float tex(vec2 q,float row){if(abs(q.y)>13.||abs(q.x)>170.)return 0.;
+ return texture(uT,vec2(.5+q.x*3./1024.,1.-((row+.5)*80.+q.y*3.)/uAH)).r;}
+/* 말풍선 하나의 바깥선까지 거리. 0번은 방금 보낸 것이라 붙어 있던 자리와 이어지는 목, 남은 방울이 더해진다 */
+float bub(int i,vec2 p){vec2 q=p-uB[i].xy,b=uB[i].zw;float d=rbox(q,b,min(b.y,20.));
+ if(i==0){
+  vec2 a=uAn.xy,v=uB[0].xy-a;float L=length(v);
+  if(uAn.z>.5&&L>3.){
+   float t=clamp(dot(p-a,v)/(L*L),0.,1.),s=uAn.w;
+   if(s>0.){float tl=.5*(1.-s);t=t<.5?min(t,tl):max(t,1.-tl);}
+   float w=1.-abs(2.*t-1.);
+   float rm=max(1.1,uNeck*13.*exp(-L/58.));
+   float r=mix(13.,rm,smoothstep(0.,.8,w));
+   d=smin(d,length(p-(a+v*t))-r,10.);}
+  if(uPud>.3)d=smin(d,length((p-a)*vec2(.62,1.15))-uPud,9.);
+ }
+ return d;}
+/* 장면의 높이. mat: 0 바닥, 1 말풍선, 2 입력칸 홈, 3 보내기 버튼 */
+float scene(vec2 p,out int mat,out int ix,out float dd,out float wl){
+ mat=0;ix=0;dd=0.;wl=0.;float h=0.;
+ float df=rbox(p-vec2(.5*(uField.x+uField.y),uField.z),vec2(.5*(uField.y-uField.x),uField.w),uField.w);
+ if(df<0.){h=-3.2*bev(df,3.5);mat=2;}
+ float db=rbox(p-uBtn.xy,uBtn.zw,uBtn.w);
+ if(db<0.){h=-3.2+(5.4-2.4*uBp)*bev(db,6.);mat=3;}
+ for(int i=0;i<6;i++){float al=uP[i].w;if(al<.01)continue;
+  float d=bub(i,p);if(d>=0.)continue;
+  float wet=uP[i].x;
+  float w=smoothstep(0.,5.,-d-(1.-wet)*20.)*smoothstep(0.,.08,wet);
+  if(i==0&&uAn.z>.5)w=max(w,smoothstep(0.,.3,wet));
+  float bw=mix(5.,20.,smoothstep(0.,.7,wet));
+  float t=(mix(2.6,uDome,wet)*bev(d,bw)+1.3*w)*al;
+  if(t>h){h=t;mat=1;ix=i;dd=d;wl=w;}}
+ return h;}
+/* 그림자를 드리우는 모양들까지 거리. wn 은 가장 가까운 것의 젖은 정도 */
+float shapeD(vec2 p,out float wn){float d=rbox(p-uBtn.xy,uBtn.zw,uBtn.w)+3.;wn=0.;
+ for(int i=0;i<6;i++){if(uP[i].w<.5)continue;float e=bub(i,p);if(e<d){d=e;wn=uP[i].x*uP[i].y;}}
+ return d;}
+
+void main(){
+ vec2 p=(gl_FragCoord.xy-.5*R)/R.y*460.;p.y=-p.y;
+ int m,ix,m2,i2;float dd,wl,d2,w2;
+ float h=scene(p,m,ix,dd,wl);
+ float e=.75;
+ float hx=scene(p+vec2(e,0),m2,i2,d2,w2),hy=scene(p+vec2(0,e),m2,i2,d2,w2);
+ vec3 n=normalize(vec3(-(hx-h)/e,-(hy-h)/e,1.));
+ vec3 Lp=vec3(uLx*900.,uLy*900.,620.),Ld=normalize(Lp-vec3(p,h));
+ float att=1./(1.+pow(length(Lp-vec3(p,h))/1150.,2.)*1.6);
+ vec3 V=vec3(0,0,1),Hv=normalize(Ld+V);
+ float nl=max(dot(n,Ld),0.),nh=max(dot(n,Hv),0.);
+ vec2 l2=normalize(Ld.xy);
+ vec3 key=vec3(1.,.97,.93)*uLint*att,fill=vec3(.80,.86,1.)*uFill;
+ vec3 gel=pow(hsv(uHue,uSat,uVal),vec3(2.2));
+
+ /* 바닥과 입력칸 */
+ float wn,wn2;
+ float ds=shapeD(p+l2*8.,wn),ds2=shapeD(p+l2*2.5,wn2);
+ float sh=smoothstep(-6.,7.,ds)*(.62+.38*smoothstep(-2.,2.5,ds2));
+ sh=mix(sh,1.,wn*.3*uCaus);
+ vec3 alb=vec3(.030,.031,.038)*uBg*(1.+.07*(vn(p*.9)-.5));
+ if(m==2)alb*=.5;
+ float fpd=rbox(p-uFp.xy,uFp.zw,min(uFp.w,20.));
+ float damp=uFw*smoothstep(1.5,-1.5,fpd+(vn(p*.22)-.5)*1.6);          /* 떼어 낸 자리에 남은 젖은 자국 */
+ alb=alb*(1.-.20*damp)+gel*.006*damp;
+ vec3 col=alb*(key*nl*sh+fill*.5)+key*sh*ggx(nh,mix(.8,.24,damp))*nl*mix(.015,.10,damp);
+ col+=gel*key*wn*uCaus*.22*smoothstep(3.,-9.,ds);                     /* 젖은 덩어리를 지나온 색 빛 */
+ if(m==2){float t=tex(p-uFt.xy,uFt.z)*uFt.w;col=mix(col,vec3(.50,.52,.56),t);}
+
+ if(m==3){
+  vec3 bc=gel*mix(.22,.8,uBon);
+  vec3 c=bc*(key*(.3+.7*nl)*.42+fill*.6)+key*ggx(nh,.42)*nl*.07*uBon;
+  float t=tex(p-uBtn.xy,6.);c=mix(c,vec3(.93)*mix(.32,1.,uBon),t);col=c;
+ }else if(m==1){
+  float al=uP[ix].w,kind=uP[ix].y;vec2 q=p-uB[ix].xy;vec3 c;
+  bool inbox=abs(q.x)<uB[ix].z&&abs(q.y)<uB[ix].w;
+  if(kind<.5){
+   c=vec3(.105,.108,.125)*uBg*(key*(.25+.75*nl)*.6+fill*.6);
+   if(inbox)c=mix(c,vec3(.80,.81,.84),tex(q,uP[ix].z));
+  }else{
+   vec3 dryc=pow(hsv(uHue,uSat*.80,uVal*.70),vec3(2.2));
+   vec3 cd=dryc*(key*(.25+.75*nl)*.46+fill*.6)+key*ggx(nh,.6)*nl*.02;
+   float ed=length(n.xy);vec2 nd=n.xy/(ed+1e-4);float rim=smoothstep(.04,.45,ed);
+   float back=pow(max(dot(nd,-l2),0.),1.5)*rim,front=max(dot(nd,l2),0.)*rim;
+   vec3 cw=gel*(fill*.7+key*(.24+.30*nl))*(1.-.5*front)+mix(gel,vec3(1.),.4)*key*back*.5*uCaus;
+   c=mix(cd,cw,wl);
+   if(inbox){float t=tex(q+n.xy*uRefr*wl,uP[ix].z);c=mix(c,vec3(.97)*(.62+.38*min(1.,nl+.35)),t);}
+   /* 젖은 면에 비치는 조명판 하나 */
+   vec3 r=reflect(-V,n);float sl=dot(r.xy,l2),ac=abs(dot(r.xy,vec2(-l2.y,l2.x)));
+   float panel=smoothstep(.22,.50,sl)*smoothstep(.98,.66,sl)*smoothstep(.50,.10,ac);
+   float F=.04+.96*pow(1.-n.z,3.);
+   c+=wl*uGloss*(vec3(1.,.99,.97)*panel*.6+vec3(.7,.8,1.)*F*.22*rim);
+  }
+  col=mix(col,c,al);
+ }
+ col*=uExp;
+ col=aces(col);col=pow(col,vec3(1./2.2));
+ col+=(h1(gl_FragCoord.xy)-.5)*uNoise;
+ o=vec4(col,1.);
+}
+</script>
+<script>
+/* 값 하나 = 셰이더 uniform 하나(dry, snap 은 동작 쪽 값). ?tune 이 있으면 슬라이더로 움직인다 */
+const PR=[
+ ['덩어리',null],
+ ['uHue','색조',0,1,.705,.005],['uSat','채도',.2,1,.70,.01],['uVal','밝기',.4,1,1,.01],
+ ['uGloss','젖은 광택',0,2.5,1,.05],['uDome','젖었을 때 두께',4,16,9,.25],['uRefr','글자 굴절',0,8,2.5,.1],['uCaus','비쳐 나온 빛',0,2.5,1,.05],
+ ['동작',null],
+ ['dry','마르는 시간(초)',2,30,9,.5],['snap','끊어지는 거리',50,150,92,1],['uNeck','목 굵기',.3,2,1,.05],
+ ['빛',null],
+ ['uLx','빛 좌우',-1.2,1.2,-.62,.01],['uLy','빛 위아래',-1.2,1.2,-.72,.01],['uLint','빛 세기',.5,6,3,.05],['uFill','둘레 빛',0,1.5,.55,.01],
+ ['그 밖',null],
+ ['uBg','바닥 밝기',.4,3,1,.05],['uExp','노출',.4,2,1,.01],['uNoise','입자',0,.06,.014,.002]];
+const V={};PR.forEach(r=>{if(r[1]!==null)V[r[0]]=r[4]});
+const Q=new URLSearchParams(location.search),tune=Q.has('tune');
+(Q.get('tune')||'').split(';').forEach(s=>{const[k,v]=s.split('=');if(k in V&&isFinite(+v))V[k]=+v});
+
+const stage=document.getElementById('stage'),c=document.getElementById('c'),btn=document.getElementById('send'),err=document.getElementById('err');
+const gl=c.getContext('webgl2',{antialias:false}),fail=m=>{err.style.display='block';err.textContent=m};
+const clamp=(v,a,b)=>v<a?a:v>b?b:v,sstep=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+let prog,loc={},tex,tc=document.createElement('canvas');
+const UN=['R','uT','uAH','uB','uP','uAn','uFp','uField','uBtn','uFt','uPud','uFw','uBp','uBon'];
+if(!gl)fail('WebGL2 unavailable');else{
+ const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))fail(gl.getShaderInfoLog(o));return o};
+ prog=gl.createProgram();
+ gl.attachShader(prog,sh(gl.VERTEX_SHADER,'#version 300 es\nin vec2 a;void main(){gl_Position=vec4(a,0,1);}'));
+ gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,document.getElementById('fs').textContent));
+ gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))fail(gl.getProgramInfoLog(prog)||'link failed');
+ gl.useProgram(prog);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ const a=gl.getAttribLocation(prog,'a');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+ UN.concat(Object.keys(V)).forEach(k=>loc[k]=gl.getUniformLocation(prog,k));
+ tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+}
+
+/* ---------- 글자판: 한 줄에 문장 하나, 가운데 맞춤, 3배 크기 ---------- */
+const LINES=['see you at 7','actually make it 8','save me a seat','never mind','on my way','running late'];
+const ROWS=LINES.concat(['Send','are we still on tonight?']),SENDROW=6,THEIRS=7,RH=80;
+let tw=ROWS.map(()=>90);
+function buildText(){if(!gl)return;const t=tc.getContext('2d');tc.width=1024;tc.height=RH*ROWS.length;
+ t.fillStyle='#000';t.fillRect(0,0,tc.width,tc.height);t.fillStyle='#fff';t.textAlign='center';t.textBaseline='middle';
+ ROWS.forEach((s,i)=>{t.font=(i===SENDROW?'600 45px':'500 48px')+' Geist, system-ui, sans-serif';tw[i]=t.measureText(s).width/3;t.fillText(s,512,(i+.5)*RH+2)});
+ gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,tc);
+ thread.forEach(b=>b.hw=tw[b.row]/2+17);if(live)live.hw=tw[live.row]/2+17;place(true)}
+
+/* ---------- 배치. 단위는 무대 높이를 460 으로 본 px, 원점은 가운데, y 는 아래로 ---------- */
+let W=0,H=0,dpr=1,fsc=1,cw=600,fx0,fx1;const fcy=158,GAP=62,HH=20;
+function layout(){W=stage.clientWidth||innerWidth;H=stage.clientHeight||innerHeight;dpr=Math.min(2,devicePixelRatio||1);
+ c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);fsc=460/H;
+ cw=Math.min(W*fsc-32,640);fx0=-cw/2;fx1=cw/2;
+ const bx=fx1-7-36;btn.style.left=W/2+(bx-36)/fsc+'px';btn.style.top=H/2+(fcy-17)/fsc+'px';btn.style.width=72/fsc+'px';btn.style.height=34/fsc+'px';
+ place(true)}
+
+/* ---------- 상태 ---------- */
+/* thread: 이미 자리 잡은 말풍선(새것이 앞). live: 방금 보낸 것. 젖어 있는 동안만 떼어 낼 수 있다 */
+let thread=[{row:THEIRS,kind:0,wet:0,x:0,y:-GAP,hw:100},{row:5,kind:1,wet:0,x:0,y:-GAP*2,hw:70}];
+let live={row:0,hw:70,x:0,y:0,vx:0,vy:0,wet:1,st:'rest',snapped:false,snapT:0,sc:1};
+let fr=-1,fa=0,ni=1,pud=0,fw=1,fp=[0,0,70],jig=0,jv=0,press=0,pressed=false,drag=null,paused=false,raf=0,last=0;
+const anchorX=b=>b.kind===0?fx0+b.hw:fx1-b.hw;
+function place(snap){thread.forEach((b,j)=>{b.tx=anchorX(b);b.ty=-GAP*(j+1);if(snap){b.x=b.tx;b.y=b.ty}});
+ if(live&&snap&&(live.st==='rest'||live.st==='gone')){live.x=fx1-live.hw;live.y=0}}
+function send(){if(fr<0||fa<.6)return;
+ if(live&&live.st!=='gone'){thread.unshift({row:live.row,kind:1,wet:live.wet,x:live.x,y:live.y,hw:live.hw});if(thread.length>5)thread.pop()}
+ const row=fr;live={row,hw:tw[row]/2+17,x:fx0+20+tw[row]/2,y:fcy,vx:0,vy:-260,wet:1,st:'fly',snapped:false,snapT:0,sc:1};
+ fr=-1;fa=0;pud=0;fw=0;jv=4;place(false)}
+function step(dt){
+ thread.forEach(b=>{const k=1-Math.exp(-dt*11);b.x+=(b.tx-b.x)*k;b.y+=(b.ty-b.y)*k;if(b.wet>0)b.wet=Math.max(0,b.wet-dt/V.dry*6)});
+ const L=live,ax=fx1-L.hw,ay=0;
+ const spring=(tx,ty,w,z)=>{const n=Math.max(1,Math.ceil(dt/(1/240))),h=dt/n;for(let i=0;i<n;i++){L.vx+=(w*w*(tx-L.x)-2*z*w*L.vx)*h;L.vy+=(w*w*(ty-L.y)-2*z*w*L.vy)*h;L.x+=L.vx*h;L.y+=L.vy*h}};
+ if(L.st==='fly'){spring(ax,ay,13,.62);if(Math.hypot(L.x-ax,L.y-ay)<1&&Math.hypot(L.vx,L.vy)<8){L.st='rest'}}
+ else if(L.st==='rest'){spring(ax,ay,17,.34);L.wet=Math.max(0,L.wet-dt/V.dry);
+  if(L.wet<=0&&fr<0){fr=ni;ni=(ni+1)%LINES.length;fa=0}}
+ else if(L.st==='drag'){
+  const give=.07+.93*sstep(.1,.5,L.wet);                       /* 마를수록 덜 끌려온다 */
+  const tx=ax+(drag.x-drag.gx)*give,ty=ay+(drag.y-drag.gy)*give,k=1-Math.exp(-dt*28);
+  const px=L.x,py=L.y;L.x+=(tx-L.x)*k;L.y+=(ty-L.y)*k;L.vx=(L.x-px)/Math.max(dt,1e-3);L.vy=(L.y-py)/Math.max(dt,1e-3);
+  const d=Math.hypot(L.x-ax,L.y-ay);
+  if(!L.snapped&&L.wet>.12&&d>V.snap){L.snapped=true;jv+=5}
+  else if(L.snapped&&d<26){L.snapped=false;L.snapT=0;jv+=3}}   /* 제자리에 다시 대면 도로 붙는다 */
+ else if(L.st==='home'){const hx=fx0+20+tw[L.row]/2;spring(hx,fcy,12,.8);
+  if(Math.hypot(L.x-hx,L.y-fcy)<5){L.st='soak';fr=L.row;fa=0;jv+=3}}
+ else if(L.st==='soak'){const hx=fx0+20+tw[L.row]/2;spring(hx,fcy,12,1);L.sc=Math.max(0,L.sc-dt/.24);if(L.sc<=0)L.st='gone'}
+ L.snapT=L.snapped?Math.min(1,L.snapT+dt/.28):0;
+ const away=L.st!=='gone'&&Math.hypot(L.x-ax,L.y-ay)>18&&L.st!=='fly';
+ if(L.st==='fly'){pud=0;fw=0}
+ else if(L.st==='gone'||L.st==='soak'||L.st==='home'){pud=Math.max(0,pud-dt*3.2);fw=Math.max(0,fw-dt/3.5)}
+ else{pud+=((away?11:0)-pud)*(1-Math.exp(-dt*14));fw=L.wet>0?Math.min(1,fw+dt*4)*Math.min(1,L.wet*3+.2):Math.max(0,fw-dt)}
+ if(L.st!=='home'&&L.st!=='soak'&&L.st!=='gone')fp=[ax,ay,L.hw];
+ if(fr>=0)fa=Math.min(1,fa+dt/.3);
+ jv+=(-22*22*jig-2*.22*22*jv)*dt;jig=clamp(jig+jv*dt,-.2,.2);
+ press+=((pressed?1:0)-press)*(1-Math.exp(-dt*30))}
+
+const fB=new Float32Array(24),fP=new Float32Array(24);
+function draw(){if(!prog)return;const L=live,ax=fp[0],ay=fp[1];
+ fB.fill(0);fP.fill(0);
+ if(L.st==='gone'){fB.set([ax,ay,0,0]);fP.set([L.wet,1,L.row,pud>.3?1:0])}
+ else{const s=L.sc;fB.set([L.x,L.y,L.hw*(1+jig)*s,HH*(1-jig)*s]);fP.set([L.wet,1,L.row,1])}
+ thread.forEach((b,j)=>{const i=(j+1)*4;if(j>4)return;fB.set([b.x,b.y,b.hw,HH],i);fP.set([b.wet,b.kind,b.row,clamp((b.y+222)/36,0,1)],i)});
+ const bx=fx1-7-36,gone=L.st==='gone',neck=!gone&&L.st!=='fly'&&L.snapT<1&&Math.hypot(L.x-ax,L.y-ay)>3?1:0;
+ gl.viewport(0,0,c.width,c.height);gl.uniform2f(loc.R,c.width,c.height);gl.uniform1i(loc.uT,0);gl.uniform1f(loc.uAH,RH*ROWS.length);
+ gl.uniform4fv(loc.uB,fB);gl.uniform4fv(loc.uP,fP);
+ gl.uniform4f(loc.uAn,ax,ay,neck,L.snapT*L.snapT*(3-2*L.snapT));
+ gl.uniform4f(loc.uFp,ax,ay,fp[2],HH);gl.uniform1f(loc.uFw,fw);gl.uniform1f(loc.uPud,pud);
+ gl.uniform4f(loc.uField,fx0,fx1,fcy,24);gl.uniform4f(loc.uBtn,bx,fcy,36,17);gl.uniform1f(loc.uBp,press);gl.uniform1f(loc.uBon,fr>=0?fa:0);
+ gl.uniform4f(loc.uFt,fx0+20+(fr>=0?tw[fr]/2:0),fcy,Math.max(fr,0),fr>=0?fa:0);
+ for(const key in V)if(loc[key])gl.uniform1f(loc[key],V[key]);
+ gl.drawArrays(gl.TRIANGLES,0,3)}
+function frame(t){raf=requestAnimationFrame(frame);const dt=Math.min(.05,Math.max(0,(t-last)/1000));last=t;step(dt);draw();
+ btn.disabled=fr<0;btn.style.cursor=fr<0?'default':'pointer'}
+function play(){if(paused||raf)return;last=performance.now();raf=requestAnimationFrame(frame)}
+function stop(){cancelAnimationFrame(raf);raf=0}
+
+/* ---------- 입력 ---------- */
+const toU=e=>{const r=stage.getBoundingClientRect();return[(e.clientX-r.left-W/2)*fsc,(e.clientY-r.top-H/2)*fsc]};
+const overLive=(x,y)=>(live.st==='rest'||live.st==='fly')&&Math.abs(x-live.x)<live.hw+6&&Math.abs(y-live.y)<HH+6;
+stage.addEventListener('pointerdown',e=>{if(e.target===btn||(e.pointerType==='mouse'&&e.button!==0))return;const[x,y]=toU(e);
+ if(!overLive(x,y))return;drag={id:e.pointerId,x,y,gx:x-(live.x-(fx1-live.hw)),gy:y-live.y};live.st='drag';
+ try{stage.setPointerCapture(e.pointerId)}catch(_){}stage.classList.add('held');e.preventDefault()});
+stage.addEventListener('pointermove',e=>{const[x,y]=toU(e);
+ if(drag&&e.pointerId===drag.id){drag.x=x;drag.y=y;return}
+ stage.classList.toggle('grab',overLive(x,y)&&live.wet>.12)});
+const release=e=>{if(!drag||e.pointerId!==drag.id)return;drag=null;stage.classList.remove('held');
+ if(live.st!=='drag')return;if(live.snapped){live.st='home';fr=-1;fa=0}else live.st='rest'};
+stage.addEventListener('pointerup',release);stage.addEventListener('pointercancel',release);stage.addEventListener('lostpointercapture',release);
+btn.addEventListener('pointerdown',()=>{pressed=true});
+['pointerup','pointerleave','pointercancel','blur'].forEach(n=>btn.addEventListener(n,()=>{pressed=false}));
+btn.addEventListener('click',()=>{press=1;send()});
+addEventListener('message',e=>{if(e.data==='lab:pause'){paused=true;stop()}else if(e.data==='lab:play'){paused=false;play()}});
+let rz=0;addEventListener('resize',()=>{cancelAnimationFrame(rz);rz=requestAnimationFrame(layout)});
+layout();buildText();
+if(document.fonts&&document.fonts.load)Promise.all([document.fonts.load('500 48px Geist'),document.fonts.load('600 45px Geist')]).then(buildText).catch(()=>{});
+play();
+/* 화면을 찍어 볼 때 쓰는 손잡이 */
+window.__lab={get live(){return live},get field(){return fr},set(o){Object.assign(live,o)}};
+
+/* ---------- 조정판 (?tune 일 때만) ---------- */
+if(tune){const el=document.createElement('div');el.id='tune';document.body.append(el);const outs={},ins={};
+ ['pointerdown','pointermove','pointerup'].forEach(n=>el.addEventListener(n,e=>e.stopPropagation()));
+ const wetb=(name,val)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>{if(live.st==='rest')live.wet=val};return b};
+ el.append(wetb('젖음',1),wetb('반',.5),wetb('마름',.01));
+ PR.forEach(r=>{if(r[1]===null){const h=document.createElement('h4');h.textContent=r[0];el.append(h);return}
+  const[key,name,mn,mx,def,st]=r,l=document.createElement('label');l.innerHTML=`<span>${name}</span><input type="range" min="${mn}" max="${mx}" step="${st}" value="${V[key]}"><output>${V[key]}</output>`;
+  const i=l.querySelector('input');ins[key]=i;outs[key]=l.querySelector('output');i.oninput=()=>{V[key]=+i.value;outs[key].textContent=i.value;show()};el.append(l)});
+ const str=()=>PR.filter(r=>r[1]!==null&&V[r[0]]!==r[4]).map(r=>r[0]+'='+V[r[0]]).join(';');
+ const ta=document.createElement('textarea');ta.readOnly=true;const show=()=>ta.value=str()||'(처음 값 그대로)';
+ const b1=document.createElement('button');b1.textContent='값 복사';b1.onclick=()=>{show();navigator.clipboard?.writeText(ta.value);b1.textContent='복사됨';setTimeout(()=>b1.textContent='값 복사',900)};
+ const b2=document.createElement('button');b2.textContent='처음으로';b2.onclick=()=>{PR.forEach(r=>{if(r[1]!==null){V[r[0]]=r[4];ins[r[0]].value=r[4];outs[r[0]].textContent=r[4]}});show()};
+ el.append(b1,b2,ta);show()}
+</script>
+</body>
+</html>
