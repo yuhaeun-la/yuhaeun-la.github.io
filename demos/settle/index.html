@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settle</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0c1016}
+#stage{position:fixed;inset:0;touch-action:none;user-select:none;-webkit-user-select:none;cursor:default}
+canvas{display:block;width:100%;height:100%}
+.like{position:absolute;background:none;border:0;padding:0;margin:0;border-radius:22px;cursor:pointer;color:transparent;font:500 15px "Instrument Sans",sans-serif;outline:0}
+.like:focus-visible{outline:2px solid #dfe8f5;outline-offset:-2px}
+#tune{position:fixed;right:8px;top:8px;width:250px;max-height:calc(100vh - 16px);overflow:auto;background:#111c;color:#eee;font:12px/1.3 -apple-system,system-ui,sans-serif;border-radius:8px;padding:8px 10px;backdrop-filter:blur(8px);z-index:9}
+#tune h4{margin:8px 0 4px;font-size:12px;color:#9ab}
+#tune label{display:grid;grid-template-columns:86px 1fr 38px;gap:6px;align-items:center;margin:2px 0}
+#tune input[type=range]{width:100%}
+#tune output{text-align:right;font-variant-numeric:tabular-nums;color:#bbb}
+#tune button{font:inherit;margin:6px 6px 0 0;padding:4px 8px;border-radius:5px;border:1px solid #666;background:#222;color:#eee;cursor:pointer}
+#tune textarea{width:100%;height:44px;margin-top:6px;background:#000;color:#9f9;border:0;font:11px ui-monospace,monospace;box-sizing:border-box}
+#err{position:fixed;left:0;bottom:0;color:#fff;background:#900;font:12px monospace;white-space:pre-wrap;padding:4px;display:none;z-index:10}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<pre id="err"></pre>
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform vec2 R;uniform sampler2D uT;uniform sampler2D uHt;
+uniform float uCell,uX0,uCw,uPitch,uTime;uniform vec2 uM;
+uniform vec4 uHeart[5];uniform vec2 uRing[5];
+uniform float uLx,uLit,uShade,uBlue,uRound,uBump,uPillow,uSpk,uBounce,uGlow,uBk,uPhoto,uVig,uNoise;
+out vec4 o;
+const float NX=1024.,YT=30.,YS=252.,YF=300.,YB=328.;
+
+float h1(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*45758.5453);}
+vec2 h2(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.03+17.3;a*=.5;}return s;}
+float rbox(vec2 q,vec2 b,float r){vec2 d=abs(q)-b+r;return length(max(d,0.))+min(max(d.x,d.y),0.)-r;}
+float dot2(vec2 v){return dot(v,v);}
+float sdHeart(vec2 p){p.x=abs(p.x);
+ if(p.y+p.x>1.)return sqrt(dot2(p-vec2(.25,.75)))-sqrt(2.)/4.;
+ return sqrt(min(dot2(p-vec2(0.,1.)),dot2(p-.5*max(p.x+p.y,0.))))*sign(p.x-p.y);}
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+vec3 pal(float sd,float k){vec3 c=.5+.5*cos(6.2831*(sd*.618+.05+k*.07+vec3(.0,.33,.67)));float g=dot(c,vec3(.3,.5,.2));return mix(vec3(g),c,.62);}
+
+/* 쌓인 눈의 높이(px). row 0 은 사진 아래 턱, row 1 은 아랫줄 카드의 윗변 */
+float ht(float x,int row){float u=(x-uX0)/uCell-.5;float i=floor(u),f=u-i;
+ int a=int(clamp(i,0.,NX-1.)),b=int(clamp(i+1.,0.,NX-1.));
+ return mix(texelFetch(uHt,ivec2(a,row),0).r,texelFetch(uHt,ivec2(b,row),0).r,f);}
+
+/* 초점이 나간 밤거리 사진: 어두운 바탕에 빛망울을 세 겹 더한다 */
+vec3 photo(vec2 q,float sd){
+ vec3 a=pal(sd,0.),b=mix(pal(sd,1.),vec3(1.,.72,.42),.45),c=vec3(1.,.93,.82);
+ float y0=150.+40.*h1(vec2(sd,3.));
+ float n1=fbm(q*.006+sd*7.1),n2=fbm(q*.009+sd*13.+4.);
+ vec3 col=mix(vec3(.008,.011,.020),a*.05,smoothstep(.3,.8,n1))+b*.03*smoothstep(.45,.9,n2);
+ col+=a*.05*exp(-pow((q.y-y0)/55.,2.));
+ for(int l=0;l<3;l++){float s=l==0?84.:l==1?52.:30.;vec2 g=q/s+sd*17.3+float(l)*5.7;vec2 ic=floor(g);
+  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 id=ic+vec2(i,j);vec2 hh=h2(id+float(l)*31.);
+   float band=exp(-pow((id.y*s+s*.5-sd*17.3*s-float(l)*5.7*s-y0)/(46.+float(l)*14.),2.));
+   float pres=step(1.-.62*band-.02,h1(id+9.3));if(pres<.5)continue;
+   float r=(.26+.26*h1(id+2.1))*uBk;float d=length(g-(id+.5+(hh-.5)*.7));
+   float disc=smoothstep(r,r-.16,d)*(.7+.3*smoothstep(r-.3,r,d));
+   float pk=h1(id+3.7);vec3 cc=pk<.55?a:pk<.93?b:c;
+   float it=.05+.42*pow(h1(id+5.9),2.4);
+   col+=cc*disc*it*(l==2?.45:l==1?.8:1.);}}
+ return col*uPhoto;}
+
+/* 턱에 쌓인 눈 한 줄. e 는 눈 윗선에서 안쪽으로 들어온 거리 */
+vec4 snow(vec2 p,float ledge,int row,vec3 back,vec3 glow){
+ float h=ht(p.x,row);if(h<.05&&p.y<ledge)return vec4(0.);
+ float lump=1.+.10*(vn(vec2(p.x*.07,float(row)*9.))-.5)+.05*(vn(vec2(p.x*.23,3.+float(row)))-.5);
+ float hs=h*lump;float sl=(ht(p.x+2.5,row)-ht(p.x-2.5,row))/5.*lump;
+ float d=ledge-p.y;float lip=min(hs*.5,3.2);
+ float e;if(d>=0.)e=(hs-d)/sqrt(1.+sl*sl);else e=min((lip+d)*1.2,hs);
+ float a=smoothstep(-.6,.7,e)*smoothstep(.2,1.2,hs);if(a<=0.)return vec4(0.);
+ float w=exp(-max(e,0.)/uRound);
+ vec2 bg=vec2(vn(p*.55+3.)-vn(p*.55+vec2(1.3,3.)),vn(p*.55+3.)-vn(p*.55+vec2(0.,4.3)))*uBump;
+ float pl=vn(p*.07+11.);bg+=vec2(vn(p*.07+vec2(11.4,11.))-pl,vn(p*.07+vec2(11.,11.4))-pl)*uPillow*smoothstep(2.,14.,e);
+ vec3 n=normalize(vec3(-sl*w*1.2+bg.x,w*1.15+.12+bg.y,1.-.82*w));
+ if(d<0.)n=normalize(vec3(bg.x,-.5,.8));
+ vec3 L=normalize(vec3(uLx,.9,.22));
+ float df=clamp((dot(n,L)-.12)/.78,0.,1.);
+ float ao=1.-.22*exp(-max(d,0.)/5.)-.10*smoothstep(8.,40.,e);
+ vec3 shade=mix(vec3(.46,.5,.58),vec3(.30,.42,.72),uBlue)*uShade;
+ vec3 col=mix(shade*(.82+.18*smoothstep(0.,30.,d)),vec3(.96,.975,1.)*uLit,df*df*(3.-2.*df))*ao;
+ col+=back*uBounce*(.55*w+.16+.5*df);                                  /* 뒤 사진의 빛이 윗선에 묻는다 */
+ col+=glow*(.35+.65*w);
+ vec2 g=floor(p/1.5);float r=h1(g);                              /* 눈 알갱이의 반짝임 */
+ float tw=pow(.5+.5*sin(h1(g+7.)*6.283+uTime*1.1+uM.x*.03+uM.y*.021),10.);
+ col+=step(1.-uSpk*.05,r)*tw*(.4+1.6*df)*vec3(1.,1.,1.05);
+ return vec4(col,a);}
+
+void main(){
+ vec2 p=vec2((gl_FragCoord.x-.5*R.x)/R.y*460.,(1.-gl_FragCoord.y/R.y)*460.);   /* 무대 높이를 460 으로 본 px. x 는 가운데가 0, y 는 아래로 */
+ float idx=floor(p.x/uPitch+.5);float lx=p.x-idx*uPitch;int ci=int(clamp(idx+2.,0.,4.));
+ bool has=abs(idx)<2.5;float sd=idx+2.;
+ vec3 col=vec3(.016,.021,.031);
+ float aa=460./R.y;
+ vec4 hrt=uHeart[ci];vec2 hd=p-hrt.xy;float hdist=length(hd);
+ vec3 warm=vec3(1.,.16,.34);
+ vec3 glow=has?warm*hrt.w*uGlow*exp(-hdist/34.):vec3(0.);
+ vec3 back=vec3(0.);
+ if(has){
+  /* 윗줄 카드: 사진과 그 아래 좋아요 줄 */
+  float dc=rbox(vec2(lx,p.y-(YT+YF)*.5),vec2(uCw*.5,(YF-YT)*.5),16.);
+  float m=smoothstep(aa,-aa,dc);
+  vec3 cc;
+  if(p.y<YS){cc=photo(vec2(lx,p.y),sd);
+   float hsn=ht(p.x,0);float up=(YS-p.y)-hsn;cc*=1.-.38*exp(-max(up,0.)/7.)*smoothstep(.5,4.,hsn);}
+  else{cc=vec3(.034,.042,.058)+.02*exp(-(p.y-YS)/1.2);
+   float hsn=ht(p.x,0);cc*=1.-.42*exp(-(p.y-YS)/6.)*smoothstep(.5,5.,hsn);
+   cc+=warm*hrt.w*.10*exp(-hdist/26.);}
+  col=mix(col,cc,m);
+  back=(pal(sd,0.)*.6+mix(pal(sd,1.),vec3(1.,.72,.42),.45)*.4)*(.10+.14*fbm(vec2(lx*.012,sd*3.)));
+  /* 하트: 빈 테두리에서 채운 붉은색으로 */
+  vec2 q=vec2(hd.x,-hd.y)/(22.*hrt.z)+vec2(0.,.56);float dh=sdHeart(q)*22.*hrt.z;
+  float fill=smoothstep(aa,-aa,dh),line=smoothstep(aa,-aa,abs(dh+1.3)-.95);
+  vec3 hc=mix(vec3(.50,.55,.64),vec3(.95,.06,.22),hrt.w);
+  col=mix(col,hc,mix(line,fill,hrt.w)*m);
+  vec2 rg=uRing[ci];float dr=abs(hdist-rg.x)-1.4*rg.y;
+  col+=warm*rg.y*smoothstep(aa,-aa,dr)*1.2;
+  float tx=texture(uT,gl_FragCoord.xy/R).r;
+  col=mix(col,mix(vec3(.52,.57,.66),vec3(.95,.42,.52),hrt.w),tx*m);
+  vec4 s=snow(p,YS,0,back,glow);col=mix(col,s.rgb,s.a*step(abs(lx),uCw*.5+2.));
+  /* 아랫줄 카드: 사진의 윗부분만 보인다 */
+  float db=rbox(vec2(lx,p.y-(YB+300.)),vec2(uCw*.5,300.),16.);
+  float mb=smoothstep(aa,-aa,db);
+  if(mb>0.){vec3 c2=photo(vec2(lx,p.y-YB+30.),sd+5.3);
+   col=mix(col,c2,mb);}
+  vec3 back2=pal(sd+5.3,0.)*.10;
+  vec4 s2=snow(p,YB+1.,1,back2,vec3(0.));
+  col=mix(col,s2.rgb,s2.a);
+ }
+ col*=1.-uVig*smoothstep(.4,1.3,length((p-vec2(0.,230.))/vec2(R.x/R.y*230.,230.)));
+ col=aces(col);col=pow(col,vec3(1./2.2));
+ col+=(h1(gl_FragCoord.xy)-.5)*uNoise;
+ o=vec4(col,1.);
+}
+</script>
+<script id="pv" type="x-shader/x-vertex">#version 300 es
+in vec4 a;uniform vec2 R;out float va;
+void main(){float sc=R.y/460.;vec2 px=vec2(a.x*sc,a.y*sc);
+ gl_Position=vec4(px.x/R.x*2.-1.,1.-px.y/R.y*2.,0.,1.);gl_PointSize=max(a.z*sc*2.,1.);va=a.w;}
+</script>
+<script id="pf" type="x-shader/x-fragment">#version 300 es
+precision highp float;uniform float uLit;in float va;out vec4 o;
+void main(){vec2 q=gl_PointCoord*2.-1.;float d=length(q);float al=va<.5?smoothstep(1.,0.,d)*va:smoothstep(1.,.45,d);
+ vec3 c=mix(vec3(.52,.62,.84),vec3(.97,.98,1.)*uLit,clamp(.62-q.y*.5-q.x*.25,0.,1.));
+ o=vec4(va<.5?vec3(.86,.9,1.):c,al*.95);}
+</script>
+<script>
+/* 값 하나 = 셰이더 uniform 또는 물리 값 하나. ?tune 이 있으면 슬라이더로 움직인다 */
+const PR=[
+ ['눈',null],
+ ['uLit','밝은 면',.6,1.6,1.08,.01],['uShade','그늘 밝기',.2,1.2,.42,.01],['uBlue','그늘 푸름',0,1,.7,.01],['uRound','둥근 깊이',3,24,10,.5],
+ ['uBump','잔 굴곡',0,1.2,.16,.01],['uPillow','큰 굴곡',0,3,.25,.05],['uSpk','반짝임',0,3,1.6,.05],['uBounce','사진 빛 묻음',0,2.5,1.1,.01],['uGlow','하트 빛',0,2.5,1.1,.05],
+ ['움직임',null],
+ ['burst','한 번에 튀는 양',10,140,84,1],['melt','녹는 빠르기',0,.12,.028,.002],['slope','쌓이는 기울기',.2,1.6,.5,.01],['grav','떨어지는 힘',200,900,520,10],
+ ['빛',null],
+ ['uLx','빛 좌우',-1.2,1.2,-.55,.01],['uBk','빛망울 크기',.5,1.8,1.05,.01],['uPhoto','사진 밝기',.3,2,1,.01],['uVig','가장자리 어둡게',0,1,.35,.01],['uNoise','입자',0,.06,.016,.002]];
+const V={};PR.forEach(r=>{if(r[1]!==null)V[r[0]]=r[4]});
+const Q=new URLSearchParams(location.search),tune=Q.has('tune');
+(Q.get('tune')||'').split(';').forEach(s=>{const[k,v]=s.split('=');if(k in V&&isFinite(+v))V[k]=+v});
+
+const stage=document.getElementById('stage'),c=document.getElementById('c'),err=document.getElementById('err');
+const gl=c.getContext('webgl2',{antialias:false}),fail=m=>{err.style.display='block';err.textContent=m};
+const RM=matchMedia('(prefers-reduced-motion: reduce)'),clamp=(v,a,b)=>v<a?a:v>b?b:v,rnd=(a=1,b=0)=>b+(a-b)*Math.random();
+const NX=1024,YS=252,YB=328,LEDGE=[YS,YB+1],AP=26,MAXP=700;
+let prog,pprog,loc={},ploc={},tex,htex,pbuf,tc=document.createElement('canvas');
+const UN=['R','uT','uHt','uCell','uX0','uCw','uPitch','uTime','uM','uHeart','uRing'];
+function mk(vs,fs){const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))fail(gl.getShaderInfoLog(o));return o};
+ const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(p,0,'a');gl.linkProgram(p);
+ if(!gl.getProgramParameter(p,gl.LINK_STATUS))fail(gl.getProgramInfoLog(p)||'link failed');return p}
+let qbuf;
+if(!gl)fail('WebGL2 unavailable');else{
+ prog=mk('#version 300 es\nin vec2 a;void main(){gl_Position=vec4(a,0,1);}',document.getElementById('fs').textContent);
+ pprog=mk(document.getElementById('pv').textContent,document.getElementById('pf').textContent);
+ qbuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,qbuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ pbuf=gl.createBuffer();gl.enableVertexAttribArray(0);
+ UN.concat(Object.keys(V)).forEach(k=>loc[k]=gl.getUniformLocation(prog,k));
+ ploc.R=gl.getUniformLocation(pprog,'R');ploc.uLit=gl.getUniformLocation(pprog,'uLit');
+ const tp=(t,f)=>{gl.bindTexture(gl.TEXTURE_2D,t);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,f);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,f);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)};
+ tex=gl.createTexture();tp(tex,gl.LINEAR);htex=gl.createTexture();tp(htex,gl.NEAREST);
+}
+
+/* ---------- 배치. 길이는 모두 무대 높이를 460 으로 본 px, x 는 가운데가 0 ---------- */
+let W=0,H=0,dpr=1,sc=1,Wd=1440,cw=400,pitch=428,cell=2,X0=-720;
+/* 카드 다섯 장. n 은 좋아요 수, every 는 남들이 누르는 간격(초), pile 은 처음 쌓여 있는 높이 */
+const CARDS=[{n:214,every:[9,14],pile:10},{n:0,every:null,pile:0},{n:1284,every:[6,9],pile:17},{n:48217,every:[.8,2.1],pile:56},{n:96,every:[12,18],pile:5}]
+ .map((o,i)=>Object.assign(o,{i,liked:0,lk:0,s:1,sv:0,ring:0,ra:0,next:rnd(1,3)*(o.every?o.every[0]:1),pop:-1,btn:null}));
+const hx=k=>(k-2)*pitch-cw/2+42,HY=276;
+const ht=new Float32Array(NX*2);
+const cellX=i=>X0+(i+.5)*cell,cellOf=x=>Math.floor((x-X0)/cell);
+function support(x,row){const k=Math.round(x/pitch);if(Math.abs(k)>2)return false;return Math.abs(x-k*pitch)<cw/2-(row?7:2)}
+function layout(){W=stage.clientWidth||innerWidth;H=stage.clientHeight||innerHeight;dpr=Math.min(2,devicePixelRatio||1);
+ c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);sc=H/460;const old=Wd;Wd=W/sc;
+ cw=Math.min(400,Wd-36);pitch=cw+28;cell=Math.max(2,Wd/NX);X0=-Wd/2;
+ if(old!==Wd||!layout.done){ht.fill(0);seed();layout.done=true}
+ CARDS.forEach(o=>{if(!o.btn){const b=document.createElement('button');b.className='like';b.type='button';b.onclick=()=>toggle(o);b.addEventListener('pointerdown',e=>e.stopPropagation());stage.append(b);o.btn=b}
+  const x=(hx(o.i)-22-X0)*sc,y=(HY-22)*sc;o.btn.style.cssText=`left:${x}px;top:${y}px;width:${96*sc}px;height:${44*sc}px`;label(o)});
+ buildText();dirty=true}
+const fmt=n=>n.toLocaleString('en-US');
+function label(o){o.btn.setAttribute('aria-pressed',o.liked?'true':'false');o.btn.setAttribute('aria-label',`Like, ${fmt(o.n)}`);o.btn.textContent='Like'}
+/* 좋아요 수는 2D canvas 에 그려 텍스처로 넘긴다 */
+function buildText(){if(!gl)return;const t=tc.getContext('2d');if(tc.width!==c.width||tc.height!==c.height){tc.width=c.width;tc.height=c.height}
+ t.fillStyle='#000';t.fillRect(0,0,tc.width,tc.height);t.fillStyle='#f00';t.textBaseline='middle';t.textAlign='left';
+ const k=sc*dpr;t.font=`500 ${15*k}px "Instrument Sans", sans-serif`;
+ CARDS.forEach(o=>{t.fillText(fmt(o.n),(hx(o.i)+19-X0)*k,(HY+.5)*k)});
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,tc);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)}
+/* 처음 화면: 많이 눌린 카드에는 이미 눈이 쌓여 있다 */
+function seed(){for(let i=0;i<NX;i++){const x=cellX(i);if(!support(x,0))continue;const k=Math.round(x/pitch)+2,o=CARDS[k];if(!o||!o.pile)continue;
+  const d=x-(hx(k)+60),sg=o.pile>30?120:80;ht[i]=(o.pile*.42+o.pile*.58*Math.exp(-d*d/(sg*sg)))*(1+.22*Math.sin(x*.031+k*2.1)+.13*Math.sin(x*.083+k))}
+ for(let n=0;n<500;n++)relax(0);spill=0}
+
+/* ---------- 눈 알갱이 ---------- */
+const P=new Float32Array(MAXP*8);let pn=0;   /* x, y, vx, vy, 크기, 흔들림 위상, 지난 y, 남은 시간(가루만. 알갱이는 -1) */
+function spawn(x,y,vx,vy,sz,life=-1){if(pn>=MAXP)return;const o=pn*8;P[o]=x;P[o+1]=y;P[o+2]=vx;P[o+3]=vy;P[o+4]=sz;P[o+5]=Math.random()*6.28;P[o+6]=y;P[o+7]=life;pn++}
+function hAt(x,row){const i=cellOf(x);return i<0||i>=NX?0:ht[row*NX+i]}
+function deposit(x,row,area){const sg=5,r=Math.ceil(sg*2.2/cell);const i0=cellOf(x);let ws=0;const w=[];
+ for(let j=-r;j<=r;j++){const d=j*cell;const v=Math.exp(-d*d/(sg*sg));w.push(v);ws+=v}
+ for(let j=-r;j<=r;j++){const i=i0+j;if(i<0||i>=NX)continue;ht[row*NX+i]+=area*w[j+r]/(ws*cell)}}
+/* 가파른 곳은 흘러내리고, 카드 밖으로 나간 눈은 알갱이가 되어 떨어진다 */
+let spill=0;
+function relax(dt){const lim=V.slope*cell;
+ for(let row=0;row<2;row++){const b=row*NX,y=LEDGE[row];
+  for(let it=0;it<3;it++){const fw=it%2===0;
+   for(let q=0;q<NX-1;q++){const i=fw?q:NX-2-q,a=ht[b+i],n=ht[b+i+1],d=a-n;
+    if(d>lim){const m=(d-lim)*.3;ht[b+i]-=m;ht[b+i+1]+=m}else if(d<-lim){const m=(-d-lim)*.3;ht[b+i]+=m;ht[b+i+1]-=m}}}
+  for(let i=1;i<NX-1;i++){const a=ht[b+i];if(a>0&&ht[b+i-1]>0&&ht[b+i+1]>0)ht[b+i]=a+.3*(ht[b+i-1]+ht[b+i+1]-2*a)}
+  for(let i=0;i<NX;i++){const a=ht[b+i];if(a<=0)continue;const x=cellX(i);
+   if(!support(x,row)){ht[b+i]=0;spill+=a*cell;if(spill>=AP&&dt>0){spill-=AP;spawn(x+rnd(-1,1),y-rnd(0,Math.min(a,6)),rnd(-12,12),rnd(0,30),rnd(1.5,2.6))}}
+   else if(dt>0){ht[b+i]=Math.max(0,a-(V.melt*a+.12)*dt)}}}}
+function stepP(dt,t){const g=V.grav;let w=0;
+ for(let k=0;k<pn;k++){const o=k*8;let x=P[o],y=P[o+1],vx=P[o+2],vy=P[o+3],life=P[o+7];P[o+6]=y;const dust=life>=0;
+  if(dust){vx-=vx*3.2*dt;vy+=(40-vy*3.2)*dt;life-=dt;P[o+4]+=14*dt}else{vx+=(Math.sin(t*3.1+P[o+5])*26-vx*1.7)*dt;vy+=(g-vy*1.9)*dt}x+=vx*dt;y+=vy*dt;
+  let dead=y>480||Math.abs(x)>Wd/2+40||(dust&&life<=0);
+  if(!dead&&!dust&&vy>0)for(let row=0;row<2;row++){if(!support(x,row))continue;const s=LEDGE[row]-hAt(x,row);
+   if(P[o+6]<s&&y>=s){deposit(x,row,AP*P[o+4]*P[o+4]/4.4);dead=true;break}}
+  if(dead)continue;const d=w*8;P[d]=x;P[d+1]=y;P[d+2]=vx;P[d+3]=vy;P[d+4]=P[o+4];P[d+5]=P[o+5];P[d+6]=P[o+6];P[d+7]=life;w++}
+ pn=w}
+
+/* ---------- 좋아요: 하트가 움츠렸다 튀고, 눈이 위로 터진다 ---------- */
+function puff(o,n,strong){const x=hx(o.i),y=HY-4;
+ for(let k=0;k<n;k++){const a=rnd(-.3,1.0),v=strong?rnd(300,700):rnd(240,520);
+  spawn(x+rnd(-5,5),y+rnd(-4,4),Math.sin(a)*v,-Math.cos(a)*v,strong?1.7+2.9*Math.random()**2:rnd(1.5,2.7))}
+ for(let k=0;k<(strong?16:4);k++){const a=rnd(-.5,1.0),v=rnd(120,strong?520:300);
+  spawn(x+rnd(-6,6),y-10+rnd(-6,6),Math.sin(a)*v,-Math.cos(a)*v,rnd(7,13),rnd(.5,.95))}
+ o.ring=6;o.ra=strong?1:.55}
+function toggle(o){touched();o.liked=o.liked?0:1;o.n+=o.liked?1:-1;label(o);buildText();
+ if(o.liked){o.pop=.085;o.s=.62;o.sv=0}else{o.s=.8;o.sv=0}dirty=true}
+function stepCards(dt){CARDS.forEach(o=>{
+  if(o.pop>=0){o.pop-=dt;if(o.pop<0){o.pop=-1;o.sv=14;puff(o,Math.round(V.burst),true)}}
+  else{o.sv+=(260*(1-o.s)-15*o.sv)*dt;o.s+=o.sv*dt}
+  o.lk+=((o.liked?1:0)-o.lk)*Math.min(1,dt*(o.liked?16:9));
+  if(o.ra>0){o.ring+=dt*(120-o.ring*2.2);o.ra=Math.max(0,o.ra-dt*2.6)}
+  if(o.every&&!RM.matches){o.next-=dt;if(o.next<=0){o.next=rnd(o.every[0],o.every[1]);o.n++;label(o);textDirty=true;puff(o,12,false);o.s=1.16;o.sv=0}}})}
+
+/* ---------- 쌓인 눈을 건드리면 그 자리가 무너진다 ---------- */
+let mx=0,my=-999,pmx=0,pvx=0,down=false,lastInput=-1e9;
+const touched=()=>{lastInput=performance.now()};
+function knock(x,y,first){for(let row=0;row<2;row++){const h=hAt(x,row),L=LEDGE[row];if(h<1.2||y<L-h-12||y>L+8)continue;
+  const Rr=first?30:22,i0=cellOf(x),r=Math.ceil(Rr/cell);let made=0;
+  for(let j=-r;j<=r;j++){const i=i0+j;if(i<0||i>=NX)continue;const a=ht[row*NX+i];if(a<=0)continue;
+   const wgt=.5+.5*Math.cos(Math.PI*j/r),take=a*wgt*(first?.95:.7);ht[row*NX+i]=a-take;
+   let m=take*cell;while(m>0&&made<110){const f=Math.min(1,m/AP);if(Math.random()<f){const px=cellX(i);
+     spawn(px+rnd(-2,2),L-rnd(0,a)-1,(px-x)*5+pvx*.25+rnd(-40,40),rnd(-190,-30),rnd(1.5,2.9));made++}m-=AP}}
+  return true}return false}
+const toD=e=>{const r=stage.getBoundingClientRect();return[(e.clientX-r.left)/sc+X0,(e.clientY-r.top)/sc]};
+stage.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;[mx,my]=toD(e);pmx=mx;pvx=0;down=true;touched();
+ try{stage.setPointerCapture(e.pointerId)}catch(_){}knock(mx,my,true);e.preventDefault()});
+stage.addEventListener('pointermove',e=>{const[x,y]=toD(e);pvx=(x-mx)*60;mx=x;my=y;dirty=true;
+ let over=false;for(let row=0;row<2;row++){const h=hAt(x,row),L=LEDGE[row];if(h>1.2&&y>L-h-12&&y<L+8)over=true}
+ stage.style.cursor=over?'pointer':'default';if(down){touched();knock(x,y,false)}});
+const up=()=>{down=false};stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);
+
+/* ---------- 그리기 ---------- */
+let dirty=true,textDirty=false,paused=false,raf=0,last=0,T=0;
+const hv=new Float32Array(20),rv=new Float32Array(10),pv=new Float32Array(MAXP*4);
+function draw(){if(!prog)return;
+ gl.viewport(0,0,c.width,c.height);gl.disable(gl.BLEND);gl.useProgram(prog);
+ gl.bindBuffer(gl.ARRAY_BUFFER,qbuf);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,htex);gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,NX,2,0,gl.RED,gl.FLOAT,ht);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
+ gl.uniform2f(loc.R,c.width,c.height);gl.uniform1i(loc.uT,0);gl.uniform1i(loc.uHt,1);
+ gl.uniform1f(loc.uCell,cell);gl.uniform1f(loc.uX0,X0);gl.uniform1f(loc.uCw,cw);gl.uniform1f(loc.uPitch,pitch);gl.uniform1f(loc.uTime,T);gl.uniform2f(loc.uM,mx,my);
+ CARDS.forEach((o,i)=>{hv[i*4]=hx(i);hv[i*4+1]=HY;hv[i*4+2]=o.s;hv[i*4+3]=o.lk;rv[i*2]=o.ring;rv[i*2+1]=o.ra});
+ gl.uniform4fv(loc.uHeart,hv);gl.uniform2fv(loc.uRing,rv);
+ for(const key in V)if(loc[key])gl.uniform1f(loc[key],V[key]);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ if(pn){for(let k=0;k<pn;k++){const l=P[k*8+7];pv[k*4]=P[k*8]-X0;pv[k*4+1]=P[k*8+1];pv[k*4+2]=P[k*8+4];pv[k*4+3]=l<0?1:.2*Math.min(1,l/.45)}
+  gl.useProgram(pprog);gl.uniform2f(ploc.R,c.width,c.height);gl.uniform1f(ploc.uLit,V.uLit);
+  gl.bindBuffer(gl.ARRAY_BUFFER,pbuf);gl.bufferData(gl.ARRAY_BUFFER,pv.subarray(0,pn*4),gl.DYNAMIC_DRAW);gl.vertexAttribPointer(0,4,gl.FLOAT,false,0,0);
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.drawArrays(gl.POINTS,0,pn)}}
+function frame(t){raf=requestAnimationFrame(frame);const dt=Math.min(.033,Math.max(0,(t-last)/1000));last=t;T+=dt;
+ stepCards(dt);stepP(dt,T);relax(dt);if(textDirty){buildText();textDirty=false}draw()}
+function play(){if(paused||raf)return;last=performance.now();raf=requestAnimationFrame(frame)}
+function stop(){cancelAnimationFrame(raf);raf=0}
+addEventListener('message',e=>{if(e.data==='lab:pause'){paused=true;stop()}else if(e.data==='lab:play'){paused=false;play()}});
+let rz=0;addEventListener('resize',()=>{cancelAnimationFrame(rz);rz=requestAnimationFrame(layout)});
+layout();
+if(document.fonts&&document.fonts.load)document.fonts.load('500 15px "Instrument Sans"').then(()=>{buildText()}).catch(()=>{});
+play();
+
+/* ---------- 조정판 (?tune 일 때만) ---------- */
+if(tune){const el=document.createElement('div');el.id='tune';document.body.append(el);const outs={},ins={};
+ ['pointerdown','pointermove','pointerup'].forEach(n=>el.addEventListener(n,e=>e.stopPropagation()));
+ const act=(name,fn)=>{const b=document.createElement('button');b.textContent=name;b.onclick=fn;return b};
+ el.append(act('가운데 누르기',()=>toggle(CARDS[2])),act('눈 비우기',()=>ht.fill(0)),act('처음 눈',()=>{ht.fill(0);seed()}));
+ PR.forEach(r=>{if(r[1]===null){const h=document.createElement('h4');h.textContent=r[0];el.append(h);return}
+  const[key,name,mn,mx2,def,st]=r,l=document.createElement('label');l.innerHTML=`<span>${name}</span><input type="range" min="${mn}" max="${mx2}" step="${st}" value="${V[key]}"><output>${V[key]}</output>`;
+  const i=l.querySelector('input');ins[key]=i;outs[key]=l.querySelector('output');i.oninput=()=>{V[key]=+i.value;outs[key].textContent=i.value;show()};el.append(l)});
+ const str=()=>PR.filter(r=>r[1]!==null&&V[r[0]]!==r[4]).map(r=>r[0]+'='+V[r[0]]).join(';');
+ const ta=document.createElement('textarea');ta.readOnly=true;const show=()=>ta.value=str()||'(처음 값 그대로)';
+ const b1=document.createElement('button');b1.textContent='값 복사';b1.onclick=()=>{show();navigator.clipboard?.writeText(ta.value);b1.textContent='복사됨';setTimeout(()=>b1.textContent='값 복사',900)};
+ const b2=document.createElement('button');b2.textContent='처음으로';b2.onclick=()=>{PR.forEach(r=>{if(r[1]!==null){V[r[0]]=r[4];ins[r[0]].value=r[4];outs[r[0]].textContent=r[4]}});show()};
+ el.append(b1,b2,ta);show()}
+</script>
+</body>
+</html>
