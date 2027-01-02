@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dome</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#b9bec6}
+#stage{position:fixed;inset:0;touch-action:none;user-select:none;-webkit-user-select:none}
+#stage.over{cursor:pointer}
+canvas{display:block;width:100%;height:100%}
+#tune{position:fixed;right:8px;top:8px;width:250px;max-height:calc(100vh - 16px);overflow:auto;background:#111c;color:#eee;font:12px/1.3 -apple-system,system-ui,sans-serif;border-radius:8px;padding:8px 10px;backdrop-filter:blur(8px);z-index:9}
+#tune h4{margin:8px 0 4px;font-size:12px;color:#9ab}
+#tune label{display:grid;grid-template-columns:86px 1fr 38px;gap:6px;align-items:center;margin:2px 0}
+#tune input[type=range]{width:100%}
+#tune output{text-align:right;font-variant-numeric:tabular-nums;color:#bbb}
+#tune button{font:inherit;margin:6px 6px 0 0;padding:4px 8px;border-radius:5px;border:1px solid #666;background:#222;color:#eee;cursor:pointer}
+#tune textarea{width:100%;height:44px;margin-top:6px;background:#000;color:#9f9;border:0;font:11px ui-monospace,monospace;box-sizing:border-box}
+#err{position:fixed;left:0;bottom:0;color:#fff;background:#900;font:12px monospace;white-space:pre-wrap;padding:4px;display:none;z-index:10}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<pre id="err"></pre>
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform vec2 R;uniform sampler2D uT;
+uniform float uP,uRd,uDx;uniform vec2 uSc,uSb,uM;uniform float uQ[7],uW[7];
+uniform float uHue,uSat,uVal,uRough,uSheen,uTrans,uWrap,uDome,uThick,uText,uLx,uLy,uLint,uFill,uSh,uSoft,uFollow,uAo,uExp,uVig,uTHue,uTSat,uTVal,uNoise,uLz;
+out vec4 o;
+
+float h1(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*45758.5453);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.03+17.3;a*=.5;}return s;}
+float rbox(vec2 q,vec2 b,float r){vec2 d=abs(q)-b+r;return length(max(d,0.))+min(max(d.x,d.y),0.)-r;}
+float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
+float smax(float a,float b,float k){return -smin(-a,-b,k);}
+vec2 uvOf(vec2 p){return vec2(.5+p.x*R.y/(460.*R.x),.5-p.y/460.);}
+/* 구면 조각의 높이. 밑동은 판과 둥글게 이어진다 */
+float capf(float r,float Rs,float b){return smax(sqrt(max(Rs*Rs-r*r,0.))-b,0.,3.)-.75;}
+/* 돔 하나. q 는 뒤집힌 부분의 반지름 비율(0 솟음, 1 꺼짐). 뒤집힌 안쪽은 접힌 높이를 기준으로 거울상이 된다 */
+float dome(vec2 p,out float thin){
+ float i=clamp(floor((p.x-uDx)/uP+.5),0.,6.);int ii=int(i);
+ float r=length(p-vec2(uDx+i*uP,0.));
+ float Hd=uDome*uRd,Rs=(uRd*uRd+Hd*Hd)/(2.*Hd),b=sqrt(Rs*Rs-uRd*uRd);
+ float cr=capf(r,Rs,b),cf=capf(uQ[ii]*uRd,Rs,b);
+ float k=3.5*smoothstep(uRd,uRd*.55,r)+.01;
+ float h=smin(cr,2.*cf-cr,k)*(1.+uW[ii]);
+ float e=r-uRd-3.2;h+=.9*exp(-e*e/3.5);
+ thin=smoothstep(uRd*1.08,uRd*.9,r);
+ return h;}
+/* 장면의 높이. mat: 0 바닥, 1 실리콘 */
+float scene(vec2 p,bool fine,out int mat,out float thin){
+ mat=0;thin=0.;
+ float d=rbox(p-uSc,uSb,uSb.y*.42);
+ if(d>=0.)return fine?.1*(vn(p*1.7)-.5):0.;
+ mat=1;float t=clamp(-d/7.,0.,1.);
+ float h=uThick*sqrt(1.-(1.-t)*(1.-t));
+ h+=dome(p,thin);
+ if(fine){vec3 tx=texture(uT,uvOf(p)).rgb;h+=uText*3.*tx.b+.035*(vn(p*2.6)-.5);}
+ return h;}
+float shadow(vec3 P,vec3 L){vec2 d=normalize(L.xy);float sl=L.z/max(length(L.xy),.05),res=1.,t=1.2*(.7+.6*h1(gl_FragCoord.xy+.37));int m;float a;
+ for(int i=0;i<22;i++){float hh=scene(P.xy+d*t,false,m,a);float c=P.z+t*sl-hh;res=min(res,clamp(.5+c/(t*uSoft+.7),0.,1.));t*=1.24;}
+ return res;}
+vec3 hsv(float h,float s,float v){vec3 k=clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);return v*mix(vec3(1.),k,s);}
+float ggx(float nh,float r){float a=r*r,a2=a*a,d=nh*nh*(a2-1.)+1.;return a2/(3.14159*d*d);}
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+
+void main(){
+ vec2 p=(gl_FragCoord.xy-.5*R)/R.y*460.;p.y=-p.y;
+ int m,m2;float th,t2;
+ float h=scene(p,true,m,th);
+ float e=.7;float hx=scene(p+vec2(e,0),true,m2,t2),hy=scene(p+vec2(0,e),true,m2,t2);
+ vec3 n=normalize(vec3(-(hx-h)/e,-(hy-h)/e,1.));
+ vec3 P=vec3(p,h);
+ vec3 Lp=vec3((uLx+uM.x*uFollow)*900.,(uLy+uM.y*uFollow)*900.,uLz);vec3 L=normalize(Lp-P);
+ float dist=length(Lp-P);float att=1./(1.+pow(dist/1250.,2.)*1.4);
+ vec3 V=vec3(0,0,1),H=normalize(L+V);
+ float nl=dot(n,L),nh=max(dot(n,H),0.);
+ float sh=mix(1.,shadow(P,L),uSh);
+ /* 오목한 곳은 둘레 빛을 덜 받는다 */
+ float a=9.;float av=(scene(p+vec2(a,0),false,m2,t2)+scene(p-vec2(a,0),false,m2,t2)+scene(p+vec2(0,a),false,m2,t2)+scene(p-vec2(0,a),false,m2,t2))*.25;
+ float ao=1.-uAo*clamp((av-h)/10.,0.,1.);
+ vec3 key=vec3(1.,.97,.93)*uLint*att;
+ vec3 fill=vec3(.82,.88,1.)*uFill;
+ vec3 col;
+ if(m==1){
+  vec3 base=pow(hsv(uHue,uSat,uVal),vec3(2.2));
+  vec3 deep=pow(hsv(uHue-.035,min(uSat*1.25,1.),uVal*.92),vec3(2.2));
+  float wd=max((nl+uWrap)/(1.+uWrap),0.);
+  float lit=wd*sh;
+  vec3 tx=texture(uT,uvOf(p)).rgb;
+  float ring=clamp(tx.b*1.6-tx.r,0.,1.)*uText;
+  vec3 alb=mix(deep,base,.35+.65*lit);
+  col=alb*(key*lit+fill*(.62-.38*n.y)*ao)*(1.-.3*ring);
+  /* 얇은 벽을 지나온 빛: 그늘진 쪽이 회색이 아니라 짙은 제 색으로 밝다 */
+  col+=deep*key*uTrans*th*(1.-lit)*.22;
+  float F=.04+.96*pow(1.-max(dot(H,V),0.),5.);
+  float rough=clamp(uRough+.05*(vn(p*1.3)-.5),.15,.95);
+  col+=key*sh*uSheen*F*ggx(nh,rough)*max(nl,0.)*2.;
+  col+=fill*uSheen*.05*pow(1.-n.z,2.)*ao;
+ }else{
+  vec3 tb=pow(hsv(uTHue,uTSat,uTVal),vec3(2.2));
+  tb*=.97+.06*fbm(p*.012+7.);
+  float d=rbox(p-uSc,uSb,uSb.y*.42);
+  float ct=1.-.38*exp(-max(d,0.)/5.);
+  /* 실리콘에 닿았다 돌아온 빛이 바닥을 물들인다 */
+  vec3 bounce=pow(hsv(uHue,uSat,uVal),vec3(2.2))*.12*exp(-max(d,0.)/26.);
+  col=tb*(key*max(nl,0.)*sh+fill*.6)*ct+tb*bounce*key;
+ }
+ float vg=1.-uVig*smoothstep(.35,1.3,length(p/vec2(R.x/R.y*230.,230.)*vec2(.9,1.)));
+ col*=vg*uExp;
+ col=aces(col);col=pow(col,vec3(1./2.2));
+ col+=(h1(gl_FragCoord.xy)-.5)*uNoise;
+ o=vec4(col,1.);
+}
+</script>
+<script>
+/* 값 하나 = 셰이더 uniform 하나. ?tune 이 있으면 슬라이더로 움직인다 */
+const PR=[
+ ['실리콘',null],
+ ['uHue','색조',0,1,.125,.005],['uSat','채도',0,1,.72,.01],['uVal','밝기',.3,1,.93,.01],
+ ['uRough','거칠기',.2,.9,.56,.01],['uSheen','광택',0,3,.55,.05],['uTrans','비침',0,3,1.2,.05],['uWrap','빛 감김',0,1,.38,.01],
+ ['모양',null],
+ ['uSize','크기',.6,1.3,1,.01],['uDome','돔 높이',.3,.8,.56,.01],['uThick','판 두께',3,20,9,.5],['uText','글자 도드라짐',0,1.5,1,.05],
+ ['빛',null],
+ ['uLx','빛 좌우',-1.2,1.2,-.62,.01],['uLy','빛 위아래',-1.2,1.2,-.7,.01],['uLz','빛 높이',200,900,430,10],['uLint','빛 세기',.5,6,2.7,.05],['uFill','둘레 빛',0,1,.5,.01],
+ ['uSh','그림자 세기',0,1,.85,.01],['uSoft','그림자 번짐',.05,1.2,.4,.01],['uAo','오목한 곳 어둡게',0,1,.75,.01],['uFollow','빛이 손을 따라옴',0,.6,.18,.01],
+ ['uExp','노출',.4,2,.9,.01],['uVig','가장자리 어둡게',0,1,.22,.01],
+ ['바닥',null],
+ ['uTHue','색조',0,1,.6,.005],['uTSat','채도',0,.6,.07,.01],['uTVal','밝기',.1,1,.8,.01],['uNoise','입자',0,.06,.014,.002]];
+const V={};PR.forEach(r=>{if(r[1]!==null)V[r[0]]=r[4]});
+const Q=new URLSearchParams(location.search),tune=Q.has('tune');
+(Q.get('tune')||'').split(';').forEach(s=>{const[k,v]=s.split('=');if(k in V&&isFinite(+v))V[k]=+v});
+
+const stage=document.getElementById('stage'),c=document.getElementById('c'),err=document.getElementById('err');
+const gl=c.getContext('webgl2',{antialias:false}),fail=m=>{err.style.display='block';err.textContent=m};
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+let prog,loc={},tex,tc=document.createElement('canvas');
+const UN=['R','uT','uP','uRd','uDx','uSc','uSb','uM','uQ','uW'],JS=['uSize'];
+if(!gl)fail('WebGL2 unavailable');else{
+ const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))fail(gl.getShaderInfoLog(o));return o};
+ prog=gl.createProgram();
+ gl.attachShader(prog,sh(gl.VERTEX_SHADER,'#version 300 es\nin vec2 a;void main(){gl_Position=vec4(a,0,1);}'));
+ gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,document.getElementById('fs').textContent));
+ gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))fail(gl.getProgramInfoLog(prog)||'link failed');
+ gl.useProgram(prog);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ const a=gl.getAttribLocation(prog,'a');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+ UN.concat(Object.keys(V)).forEach(k=>loc[k]=gl.getUniformLocation(prog,k));
+ tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+}
+
+/* ---------- 배치. 길이는 모두 무대 높이를 460 으로 본 단위다 ---------- */
+const DAYS=['M','T','W','T','F','S','S'];
+let W=0,H=0,dpr=1,fsc=1,P=110,Rd=42,dx=0,sc=[0,0],sb=[0,0],timeAt=[0,0],timeSize=50,small=false,dirty=true;
+function layout(){W=stage.clientWidth||innerWidth;H=stage.clientHeight||innerHeight;dpr=Math.min(2,devicePixelRatio||1);
+ c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);fsc=460/H;const Wu=W*fsc;small=Wu<760;
+ if(small){P=Math.min(64,Wu*.93/7.5)*V.uSize;Rd=P*.385;dx=-3*P;sc=[0,-.52*P];sb=[3.78*P,1.3*P];timeSize=P*.62;timeAt=[-3.28*P,-1.12*P]}
+ else{P=Math.min(112,Wu*.9/9.7)*V.uSize;Rd=P*.385;const lead=2.1*P,tot=lead+7*P;dx=-tot/2+lead+P/2;sc=[0,0];sb=[tot/2+.3*P,.68*P];timeSize=P*.56;timeAt=[-tot/2+.28*P,0]}
+ buildText();dirty=true}
+/* 글자는 2D canvas 에 그려 텍스처로 넘긴다. R = 글자, B = 흐린 글자(도드라진 높이) */
+function buildText(){if(!gl)return;const t=tc.getContext('2d');tc.width=c.width;tc.height=c.height;
+ const px=u=>u/fsc*dpr,X=x=>(x/fsc+W/2)*dpr,Y=y=>(y/fsc+H/2)*dpr;
+ t.globalCompositeOperation='source-over';t.filter='none';t.fillStyle='#000';t.fillRect(0,0,tc.width,tc.height);
+ t.globalCompositeOperation='lighter';t.textBaseline='middle';
+ const ds=Math.max(15*fsc,Rd*.7);
+ const all=()=>{t.textAlign='center';t.font=`600 ${px(ds)}px Outfit, sans-serif`;DAYS.forEach((d,i)=>t.fillText(d,X(dx+i*P),Y(ds*.04)));
+  t.textAlign='left';t.font=`500 ${px(timeSize)}px Outfit, sans-serif`;t.fillText('7:00',X(timeAt[0]),Y(timeAt[1]+timeSize*.04))};
+ t.fillStyle='#f00';all();
+ try{t.filter=`blur(${px(1.5)}px)`}catch(_){}
+ t.fillStyle='#00f';all();t.filter='none';
+ gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,tc)}
+
+/* ---------- 돔의 상태. q: 뒤집힌 정도, tq: 가려는 쪽, w: 출렁임 ---------- */
+const D=DAYS.map((_,i)=>({q:i>4?1:0,tq:i>4?1:0,w:0,wv:0}));
+let mx=0,my=0,tmx=0,tmy=0;
+function step(dt){let moving=false;
+ D.forEach((d,i)=>{
+  if(d.q!==d.tq){const dir=d.tq>d.q?1:-1;d.q=clamp(d.q+dir*dt/(dir>0?.11:.09),0,1);moving=true;
+   if(d.q===d.tq){d.wv+=dir>0?6.5:8;[i-1,i+1].forEach(j=>{if(D[j])D[j].wv-=1.6})}}
+  if(d.w!==0||d.wv!==0){d.wv+=(-1500*d.w-13*d.wv)*dt;d.w+=d.wv*dt;moving=true;
+   if(Math.abs(d.w)<4e-4&&Math.abs(d.wv)<.01){d.w=0;d.wv=0}}});
+ const ex=tmx-mx,ey=tmy-my;if(Math.abs(ex)+Math.abs(ey)>1e-3){const k=1-Math.exp(-dt*7);mx+=ex*k;my+=ey*k;moving=true}
+ return moving}
+
+const qa=new Float32Array(7),wa=new Float32Array(7);
+function draw(){if(!prog)return;
+ gl.viewport(0,0,c.width,c.height);gl.uniform2f(loc.R,c.width,c.height);gl.uniform1i(loc.uT,0);
+ gl.uniform1f(loc.uP,P);gl.uniform1f(loc.uRd,Rd);gl.uniform1f(loc.uDx,dx);gl.uniform2f(loc.uSc,sc[0],sc[1]);gl.uniform2f(loc.uSb,sb[0],sb[1]);gl.uniform2f(loc.uM,mx,my);
+ /* 뒤집힘은 가운데에서 시작해 가장자리로 갈수록 빨라진다 */
+ D.forEach((d,i)=>{qa[i]=d.q*d.q*(3-2*d.q);wa[i]=d.w});
+ gl.uniform1fv(loc.uQ,qa);gl.uniform1fv(loc.uW,wa);
+ for(const key in V)if(loc[key])gl.uniform1f(loc[key],V[key]);
+ gl.drawArrays(gl.TRIANGLES,0,3)}
+let raf=0,last=0,paused=false;
+function frame(t){raf=requestAnimationFrame(frame);const dt=Math.min(.033,Math.max(0,(t-last)/1000));last=t;
+ if(step(dt)||dirty){draw();dirty=false}}
+function play(){if(paused||raf)return;last=performance.now();raf=requestAnimationFrame(frame)}
+function stop(){cancelAnimationFrame(raf);raf=0}
+
+/* ---------- 소리: 눌러 넣을 때는 낮게, 튀어나올 때는 높게 ---------- */
+let ac=null;
+function pop(down){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();
+ const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
+ o.type='sine';o.frequency.setValueAtTime(down?420:260,t);o.frequency.exponentialRampToValueAtTime(down?120:620,t+.055);
+ g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.22,t+.006);g.gain.exponentialRampToValueAtTime(.0001,t+.09);
+ o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.1)}catch(_){}}
+
+/* ---------- 입력: 누르면 뒤집힌다. 누른 채 쓸고 가면 지나간 돔이 같은 쪽으로 뒤집힌다 ---------- */
+let sweep=null;
+function hit(e){const r=stage.getBoundingClientRect(),x=(e.clientX-r.left-W/2)*fsc,y=(e.clientY-r.top-H/2)*fsc;
+ const i=Math.round((x-dx)/P);if(i<0||i>6)return -1;return Math.hypot(x-dx-i*P,y)<Math.max(Rd*1.12,22*fsc)?i:-1}
+function flip(i,to){const d=D[i];if(d.tq===to)return;d.tq=to;pop(to===1);dirty=true}
+stage.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;const i=hit(e);if(i<0)return;
+ sweep={id:e.pointerId,to:D[i].tq?0:1};try{stage.setPointerCapture(e.pointerId)}catch(_){}flip(i,sweep.to);e.preventDefault()});
+stage.addEventListener('pointermove',e=>{const r=stage.getBoundingClientRect();
+ tmx=clamp((e.clientX-r.left)/W*2-1,-1,1);tmy=clamp((e.clientY-r.top)/H*2-1,-1,1);
+ const i=hit(e);stage.classList.toggle('over',i>=0);
+ if(sweep&&e.pointerId===sweep.id&&i>=0)flip(i,sweep.to)});
+const release=e=>{if(sweep&&e.pointerId===sweep.id)sweep=null};
+stage.addEventListener('pointerup',release);stage.addEventListener('pointercancel',release);
+stage.addEventListener('pointerleave',()=>{tmx=0;tmy=0});
+addEventListener('message',e=>{if(e.data==='lab:pause'){paused=true;stop()}else if(e.data==='lab:play'){paused=false;play()}});
+let rz=0;addEventListener('resize',()=>{cancelAnimationFrame(rz);rz=requestAnimationFrame(layout)});
+layout();
+if(document.fonts&&document.fonts.load)Promise.all([document.fonts.load('600 30px Outfit'),document.fonts.load('500 60px Outfit')]).then(()=>{buildText();dirty=true}).catch(()=>{});
+play();
+
+/* ---------- 조정판 (?tune 일 때만) ---------- */
+if(tune){const el=document.createElement('div');el.id='tune';document.body.append(el);const outs={},ins={};
+ ['pointerdown','pointermove','pointerup'].forEach(n=>el.addEventListener(n,e=>e.stopPropagation()));
+ PR.forEach(r=>{if(r[1]===null){const h=document.createElement('h4');h.textContent=r[0];el.append(h);return}
+  const[key,name,mn,mx2,def,st]=r,l=document.createElement('label');l.innerHTML=`<span>${name}</span><input type="range" min="${mn}" max="${mx2}" step="${st}" value="${V[key]}"><output>${V[key]}</output>`;
+  const i=l.querySelector('input');ins[key]=i;outs[key]=l.querySelector('output');i.oninput=()=>{V[key]=+i.value;outs[key].textContent=i.value;if(JS.includes(key))layout();dirty=true;show()};el.append(l)});
+ const str=()=>PR.filter(r=>r[1]!==null&&V[r[0]]!==r[4]).map(r=>r[0]+'='+V[r[0]]).join(';');
+ const ta=document.createElement('textarea');ta.readOnly=true;const show=()=>ta.value=str()||'(처음 값 그대로)';
+ const b1=document.createElement('button');b1.textContent='값 복사';b1.onclick=()=>{show();navigator.clipboard?.writeText(ta.value);b1.textContent='복사됨';setTimeout(()=>b1.textContent='값 복사',900)};
+ const b2=document.createElement('button');b2.textContent='처음으로';b2.onclick=()=>{PR.forEach(r=>{if(r[1]!==null){V[r[0]]=r[4];ins[r[0]].value=r[4];outs[r[0]].textContent=r[4]}});layout();dirty=true;show()};
+ el.append(b1,b2,ta);show()}
+</script>
+</body>
+</html>
